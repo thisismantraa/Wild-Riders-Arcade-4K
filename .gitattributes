@@ -1,0 +1,3 @@
+* -text
+*.md text
+source/files/core/** linguist-language=C++

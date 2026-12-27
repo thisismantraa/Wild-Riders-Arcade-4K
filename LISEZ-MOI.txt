@@ -1,0 +1,44 @@
+﻿WILD RIDERS ARCADE 4K
+Wild Riders (SEGA / WOW Entertainment, 2001) sur PC
+
+LANCER
+Mets le programme dans son propre dossier (par exemple sur le Bureau), puis ouvre Wild Riders Arcade 4K.exe.
+La première fois : ADD MY ROM, et choisis ton wldrider.zip (ou glisse-le sur la fenêtre). Aucun BIOS à fournir.
+La ROM n'est pas fournie avec le programme.
+Windows peut afficher « Windows a protégé votre ordinateur », car le programme n'est pas signé :
+Informations complémentaires > Exécuter quand même.
+
+LANGUE
+Le lanceur est en anglais au départ. Pour le français : bouton FRANÇAIS en haut à droite.
+
+TOUCHES (modifiables dans CONTROLS / COMMANDES)
+                          Clavier          Manette
+Accélérer                 Haut             RT / R2
+Freiner                   Bas              LT / L2
+Frein arrière : déraper   Ctrl gauche      B / Rond
+Guidon                    Gauche / Droite  Stick gauche ou croix
+Tirer : sauter            Espace           A / Croix
+Pousser : glisser dessous Maj gauche       X / Carré
+Start                     Entrée           Start
+Avance rapide             Tab              RB / R1
+Retour arrière            Retour arrière   LB / L1
+Sauvegarder / Charger     F8 / F9          L3 / R3
+Menu pause                Échap            Back / Select
+Plein écran               F11 ou Alt+Entrée
+
+Dans le jeu : tire juste avant JUMP, pousse juste avant SLIDE.
+
+SI LE JEU RAME
+PICTURE > Textures : HD x2 (ou ORIGINAL), puis Game resolution : 1440p ou 1080p, et Transparency : FAST.
+
+SI L'IMAGE NE S'AFFICHE PAS
+Le programme passe tout seul en OpenGL. Tu peux aussi choisir le moteur dans PICTURE > Graphics engine.
+
+SAUVEGARDES
+Tout est dans le dossier « data » à côté de Wild Riders Arcade 4K.exe. Garde-le si tu changes de version.
+
+LICENCE
+Wild Riders Arcade 4K est construit sur l'émulateur Flycast (https://github.com/flyinghead/flycast), licence GPL 2.
+Les modifications et le script de construction sont dans « source ». Si tu partages le programme, laisse les dossiers
+« source » et « licenses » avec. Polices : Knewave, Bangers, Comic Neue (licence OFL).
+Projet de fan, sans lien avec SEGA. Wild Riders est une marque de SEGA. Ne partage pas ta ROM ni le dossier « data ».

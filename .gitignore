@@ -1,0 +1,13 @@
+# never any ROM in this repository
+wldrider*
+*.ic[0-9]*
+*.7z
+/*.zip
+# saves and settings
+/data/
+*.state
+*.eeprom
+*.nvmem
+wildriders.cfg
+# build
+/source/build/

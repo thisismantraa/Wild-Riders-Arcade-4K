@@ -1,0 +1,1212 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 0115233..420a5ea 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -76,6 +76,7 @@ if(NOT APPLE AND (NOT UNIX OR CMAKE_SYSTEM_NAME MATCHES "DragonFly|FreeBSD|OpenB
+ 	set(USE_HOST_SDL_DEFAULT ON)
+ endif()
+ 
++option(WH_TEST "Wild Riders Arcade 4K test bench" OFF)
+ option(ENABLE_CTEST "Enables unit tests" OFF)
+ option(ENABLE_OPROFILE "Enable OProfile" OFF)
+ option(TEST_AUTOMATION "Enable test automation" OFF)
+@@ -311,7 +312,9 @@ if(WINDOWS_STORE)
+ 	set(USE_VULKAN OFF)
+ endif()
+ 
+-set_target_properties(${PROJECT_NAME} PROPERTIES LINK_FLAGS_RELEASE -s)
++if(NOT WH_TEST)
++	set_target_properties(${PROJECT_NAME} PROPERTIES LINK_FLAGS_RELEASE -s)
++endif()
+ if(MSVC)
+ 	target_compile_options(${PROJECT_NAME} PRIVATE /GR /GS- /utf-8)
+ 	if(WINDOWS_STORE)
+@@ -513,7 +516,8 @@ if(NOT LIBRETRO)
+ 	endif()
+ 
+ 	if(MINGW)
+-		target_link_libraries(${PROJECT_NAME} PRIVATE "-static-libgcc -static-libstdc++")
++		target_link_libraries(${PROJECT_NAME} PRIVATE "-static")
++		set_target_properties(${PROJECT_NAME} PROPERTIES OUTPUT_NAME "Wild Riders Arcade 4K")
+ 	endif()
+ 
+ 	if(NOT ANDROID AND NOT IOS)
+@@ -1092,6 +1096,10 @@ if(NOT LIBRETRO)
+ 	target_compile_definitions(${PROJECT_NAME} PRIVATE USE_RACHIEVEMENTS RC_DISABLE_LUA)
+ endif()
+ 
++if(WH_TEST)
++	target_compile_definitions(${PROJECT_NAME} PRIVATE WH_TEST)
++endif()
++
+ target_sources(${PROJECT_NAME} PRIVATE
+ 		core/build.h
+ 		core/chd.h
+@@ -1099,6 +1107,16 @@ target_sources(${PROJECT_NAME} PRIVATE
+ 		core/cheats.h
+ 		core/emulator.h
+ 		core/nullDC.cpp
++		core/wildhope/wildhope.h
++		core/wildhope/wildhope.cpp
++		core/wildhope/wh_test.cpp
++		core/wildhope/wh_bios.cpp
++		core/wildhope/wh_bios.h
++		core/wildhope/wh_rewind.cpp
++		core/wildhope/wh_rewind.h
++		core/wildhope/wh_input.cpp
++		core/wildhope/wh_config.h
++		core/wildhope/wh_ui.cpp
+ 		core/serialize.cpp
+ 		core/serialize.h
+ 		core/stbi.h
+@@ -1492,7 +1510,7 @@ if(NOT LIBRETRO)
+ 			endif()
+ 			set_target_properties(${PROJECT_NAME} PROPERTIES RESOURCE "${ResourceFiles}")
+ 		else()
+-			if(NOT BUILD_TESTING AND ("x86" IN_LIST ARCHITECTURE OR "x86_64" IN_LIST ARCHITECTURE))
++			if(USE_SPOUT AND NOT BUILD_TESTING AND ("x86" IN_LIST ARCHITECTURE OR "x86_64" IN_LIST ARCHITECTURE))
+ 				target_include_directories(${PROJECT_NAME} PRIVATE core/deps/Spout/SPOUTSDK/SpoutGL)
+ 				target_include_directories(${PROJECT_NAME} PRIVATE core/deps/Spout/SPOUTSDK/SpoutDirectX/SpoutDX)
+ 				SET(SPOUT_BUILD_CMT OFF CACHE BOOL "For Visual Studio - build /MT to link runtime libraries" FORCE)
+diff --git a/core/audio/audiobackend_null.cpp b/core/audio/audiobackend_null.cpp
+index a0329dc..f3a3888 100644
+--- a/core/audio/audiobackend_null.cpp
++++ b/core/audio/audiobackend_null.cpp
+@@ -19,6 +19,9 @@ public:
+ 
+ 	u32 push(const void* frame, u32 samples, bool wait) override
+ 	{
++#ifdef WH_TEST
++		return 1;
++#endif
+ 		if (wait && last_time.time_since_epoch() != the_clock::duration::zero())
+ 		{
+ 			auto fduration = std::chrono::nanoseconds(1'000'000'000LL * samples / 44100);
+diff --git a/core/audio/audiostream.cpp b/core/audio/audiostream.cpp
+index 3799393..3fada0a 100644
+--- a/core/audio/audiostream.cpp
++++ b/core/audio/audiostream.cpp
+@@ -1,4 +1,5 @@
+ #include "audiostream.h"
++#include "wildhope/wildhope.h"
+ #include "cfg/option.h"
+ #include "emulator.h"
+ 
+@@ -50,8 +51,12 @@ AudioBackend *AudioBackend::getBackend(const std::string& slug)
+ 
+ void WriteSample(s16 r, s16 l)
+ {
+-	Buffer[writePtr].r = r * config::AudioVolume.dbPower();
+-	Buffer[writePtr].l = l * config::AudioVolume.dbPower();
++#ifdef WH_TEST
++	wildhope::testAudio(l, r);
++#endif
++	const float gain = config::AudioVolume.dbPower();
++	Buffer[writePtr].r = r * gain;
++	Buffer[writePtr].l = l * gain;
+ 
+ 	if (++writePtr == SAMPLE_COUNT)
+ 	{
+diff --git a/core/cfg/cfg.cpp b/core/cfg/cfg.cpp
+index 5577582..7d08df8 100644
+--- a/core/cfg/cfg.cpp
++++ b/core/cfg/cfg.cpp
+@@ -33,7 +33,7 @@ bool open()
+ 		// Config dir not set (android onboarding)
+ 		return false;
+ 
+-	const char* filename = "emu.cfg";
++	const char* filename = "wildriders.cfg";
+ 	std::string config_path_read = get_readonly_config_path(filename);
+ 	cfgPath = get_writable_config_path(filename);
+ 
+diff --git a/core/emulator.cpp b/core/emulator.cpp
+index 67344ad..6f5e102 100644
+--- a/core/emulator.cpp
++++ b/core/emulator.cpp
+@@ -17,6 +17,8 @@
+     along with Flycast.  If not, see <https://www.gnu.org/licenses/>.
+  */
+ #include "emulator.h"
++#include "wildhope/wildhope.h"
++#include "wildhope/wh_rewind.h"
+ #include "types.h"
+ #include "stdclass.h"
+ #include "cfg/option.h"
+@@ -974,6 +976,7 @@ void Emulator::run()
+ 		runInternal();
+ 		if (ggpo::active())
+ 			ggpo::nextFrame();
++		wildhope::rewind::onStopped();
+ 	} catch (const std::exception& e) {
+ 		ERROR_LOG(COMMON, "Exception: %s", e.what());
+ 		setNetworkState(false);
+@@ -999,7 +1002,10 @@ void Emulator::start()
+ 		config::EmulateFramebuffer.override(false);
+ 	setupPtyPipe();
+ 
+-	memwatch::protect();
++	if (wildhope::rewind::tracking())
++		wildhope::rewind::onStart();
++	else
++		memwatch::protect();
+ 
+ 	if (config::ThreadedRendering)
+ 	{
+@@ -1014,8 +1020,19 @@ void Emulator::start()
+ 					{
+ 						startTime = sh4_sched_now64();
+ 						runInternal();
+-						if (!ggpo::nextFrame())
++						if (ggpo::active())
++						{
++							if (!ggpo::nextFrame())
++								break;
++						}
++						else if (!wildhope::rewind::tracking())
+ 							break;
++						if (wildhope::rewind::tracking())
++						{
++							wildhope::rewind::onStopped();
++							if (!restartCpu())
++								break;
++						}
+ 					}
+ 					TermAudio();
+ 				} catch (...) {
+@@ -1082,6 +1099,12 @@ void Emulator::vblank()
+ {
+ 	EventManager::event(Event::VBlank);
+ 	runner.execTasks();
++	wildhope::onVblank();
++	if (wildhope::rewind::onVblank())
++	{
++		getSh4Executor()->Stop();
++		return;
++	}
+ 	// Time out if a frame hasn't been rendered for 50 ms
+ 	if (!config::VblankPacing && sh4_sched_now64() - startTime <= 50_sh4ms)
+ 		return;
+diff --git a/core/hw/mem/mem_watch.h b/core/hw/mem/mem_watch.h
+index c1ae7ff..38c0abf 100644
+--- a/core/hw/mem/mem_watch.h
++++ b/core/hw/mem/mem_watch.h
+@@ -25,6 +25,7 @@
+ #include "hw/pvr/pvr_mem.h"
+ #include "hw/pvr/elan.h"
+ #include "rend/TexCache.h"
++#include "wildhope/wh_rewind.h"
+ #include <unordered_map>
+ #include <memory>
+ 
+@@ -183,9 +184,13 @@ extern RamWatcher ramWatcher;
+ extern AicaRamWatcher aramWatcher;
+ extern ElanRamWatcher elanWatcher;
+ 
++inline static bool enabled() {
++	return config::GGPOEnable || wildhope::rewind::tracking();
++}
++
+ inline static bool writeAccess(void *p)
+ {
+-	if (!config::GGPOEnable)
++	if (!enabled())
+ 		return false;
+ 	if (ramWatcher.hit(p))
+ 	{
+@@ -204,7 +209,7 @@ inline static bool writeAccess(void *p)
+ 
+ inline static void protect()
+ {
+-	if (!config::GGPOEnable)
++	if (!enabled())
+ 		return;
+ 	vramWatcher.protect();
+ 	ramWatcher.protect();
+diff --git a/core/hw/naomi/naomi_cart.cpp b/core/hw/naomi/naomi_cart.cpp
+index 85fda83..bd554fe 100644
+--- a/core/hw/naomi/naomi_cart.cpp
++++ b/core/hw/naomi/naomi_cart.cpp
+@@ -200,6 +200,14 @@ void naomi_cart_LoadBios(const char *filename)
+ 		WARN_LOG(NAOMI, "Warning: Region %d bios not found in %s", (int)config::Region, bios);
+ 		if (!loadBios(bios, archive.get(), parent_archive.get(), -1))
+ 		{
++			// Wild Hope: this game boots without the arcade BIOS
++			if (!strcmp(game->name, "wldrider"))
++			{
++				NOTICE_LOG(NAOMI, "No BIOS: using the built-in boot code");
++				nvmem::loadHle();
++				bios_loaded = true;
++				return;
++			}
+ 			// If a specific BIOS is needed for this game, fail.
+ 			if (game->bios != nullptr || !bios_loaded)
+ 				throw NaomiCartException(strprintf(T("Error: cannot load BIOS %s"), game->bios != nullptr ? game->bios : "naomi.zip"));
+diff --git a/core/hw/pvr/Renderer_if.cpp b/core/hw/pvr/Renderer_if.cpp
+index 09e5e24..bdf1ef3 100644
+--- a/core/hw/pvr/Renderer_if.cpp
++++ b/core/hw/pvr/Renderer_if.cpp
+@@ -1,4 +1,5 @@
+ #include "Renderer_if.h"
++#include "wildhope/wildhope.h"
+ #include "spg.h"
+ #include "rend/texconv.h"
+ #include "rend/transform_matrix.h"
+@@ -38,6 +39,8 @@ static bool pend_rend;
+ static bool rendererEnabled = true;
+ 
+ static bool presented;
++static int failedPresents;
++static bool rendererGivesUp;
+ static bool vblankSeen;
+ static u32 fbAddrHistory[2] { 1, 1 };
+ 
+@@ -235,6 +238,9 @@ private:
+ 		{
+ 			FC_PROFILE_SCOPE_NAMED("Renderer::Render");
+ 			try {
++#ifdef WH_TEST
++				if (!renderToScreen || !wildhope::testSkip())
++#endif
+ 				renderer->Render();
+ 			} catch (...) {
+ 				if (!renderToScreen)
+@@ -269,8 +275,18 @@ private:
+ 	{
+ 		FC_PROFILE_SCOPE;
+ 
+-		if (renderer->Present())
++		if (!renderer->Present())
++		{
++			// Wild Hope: the graphics API started but never draws anything
++			if (failedPresents >= 0 && ++failedPresents == 240)
++			{
++				failedPresents = -1;
++				rendererGivesUp = wildhope::rendererFailed();
++			}
++		}
++		else
+ 		{
++			failedPresents = -1;
+ 			presented = true;
+ 			if (!config::ThreadedRendering && !config::VblankPacing && !ggpo::active())
+ 				emu.getSh4Executor()->Stop();
+@@ -304,8 +320,11 @@ bool rend_single_frame(const bool& enabled)
+ 		return presented;
+ 	}
+ 	while (enabled && !presented)
+-		if (!pvrQueue.waitAndExecute(timeout))
++		if (!pvrQueue.waitAndExecute(timeout) || rendererGivesUp)
++		{
++			rendererGivesUp = false;
+ 			return false;
++		}
+ 	return true;
+ }
+ 
+@@ -475,6 +494,8 @@ static void rend_create_renderer()
+ bool rend_init_renderer()
+ {
+ 	rendererEnabled = true;
++	failedPresents = 0;
++	rendererGivesUp = false;
+ 	if (renderer == nullptr)
+ 		rend_create_renderer();
+ 	bool success = renderer != nullptr && renderer->Init();
+@@ -554,6 +575,14 @@ void rend_start_render()
+ 	if (ctx == nullptr)
+ 		return;
+ 
++	for (const TA_context *c = ctx; c != nullptr; c = c->nextContext)
++		if (c->incomplete)
++		{
++			// Keep the previous picture rather than showing one without its scenery
++			tactx_Recycle(ctx);
++			return;
++		}
++
+ 	FillBGP(ctx);
+ 
+ 	ctx->rend.isRTT = (FB_W_SOF1 & 0x1000000) != 0;
+diff --git a/core/hw/pvr/ta_ctx.cpp b/core/hw/pvr/ta_ctx.cpp
+index 379dc38..f9ac4cc 100644
+--- a/core/hw/pvr/ta_ctx.cpp
++++ b/core/hw/pvr/ta_ctx.cpp
+@@ -14,7 +14,7 @@ static int RenderCount;
+ TA_context* ta_ctx;
+ tad_context ta_tad;
+ 
+-static void tactx_Recycle(TA_context* ctx);
++void tactx_Recycle(TA_context* ctx);
+ static TA_context *tactx_Find(u32 addr, bool allocnew = false);
+ 
+ void SetCurrentTARC(u32 addr)
+@@ -124,7 +124,7 @@ TA_context *tactx_Alloc()
+ 	return ctx;
+ }
+ 
+-static void tactx_Recycle(TA_context* ctx)
++void tactx_Recycle(TA_context* ctx)
+ {
+ 	if (ctx->nextContext != nullptr)
+ 		tactx_Recycle(ctx->nextContext);
+@@ -245,6 +245,7 @@ static void deserializeContext(Deserializer& deser, TA_context **pctx)
+ 	tad_context& tad = (*pctx)->tad;
+ 	deser.deserialize(tad.thd_root, size);
+ 	tad.thd_data = tad.thd_root + size;
++	(*pctx)->incomplete = settings.platform.isNaomi2();
+ 	if (deser.version() < Deserializer::V26)
+ 	{
+ 		u32 render_pass_count;
+diff --git a/core/hw/pvr/ta_ctx.h b/core/hw/pvr/ta_ctx.h
+index ec69495..6dbb06d 100644
+--- a/core/hw/pvr/ta_ctx.h
++++ b/core/hw/pvr/ta_ctx.h
+@@ -316,6 +316,7 @@ struct TA_context
+ 	rend_context rend;
+ 
+ 	TA_context *nextContext = nullptr;
++	bool incomplete = false;	// Wild Hope: comes from a saved state, Elan models are missing
+ 	/*
+ 		Dreamcast games use up to 20k vtx, 30k idx, 1k (in total) parameters.
+ 		at 30 fps, thats 600kvtx (900 stripped)
+@@ -366,6 +367,7 @@ struct TA_context
+ 		verify(tad.End() - tad.thd_root <= (ptrdiff_t)TA_DATA_SIZE);
+ 		tad.Clear();
+ 		nextContext = nullptr;
++		incomplete = false;
+ 		rend.Clear();
+ 	}
+ 
+@@ -380,6 +382,7 @@ extern TA_context* ta_ctx;
+ extern tad_context ta_tad;
+ 
+ TA_context* tactx_Pop(u32 addr);
++void tactx_Recycle(TA_context* ctx);
+ void tactx_Term();
+ TA_context *tactx_Alloc();
+ 
+diff --git a/core/hw/pvr/ta_vtx.cpp b/core/hw/pvr/ta_vtx.cpp
+index 22fca39..6069ae7 100644
+--- a/core/hw/pvr/ta_vtx.cpp
++++ b/core/hw/pvr/ta_vtx.cpp
+@@ -1166,8 +1166,95 @@ private:
+ static void getRegionTileClipping(u32& xmin, u32& xmax, u32& ymin, u32& ymax);
+ static void getRegionSettings(int passNumber, RenderPass& pass);
+ 
++// Wild Hope: plain screen-wide rectangles (fades, veils, black bands of the cut-scenes) must also cover the sides in wide screen
++static bool n2ToScreen(const Vertex& v, const PolyParam& pp, const rend_context& ctx, float& x, float& y)
++{
++	if (pp.projMatrix == -1)
++	{
++		x = v.x;
++		y = v.y;
++		return true;
++	}
++	if (pp.projMatrix < 0 || pp.mvMatrix < 0 || pp.projMatrix >= (int)ctx.matrices.size() || pp.mvMatrix >= (int)ctx.matrices.size())
++		return false;
++	const float *mv = ctx.matrices[pp.mvMatrix].mat;
++	const float *pr = ctx.matrices[pp.projMatrix].mat;
++	const float in[4] { v.x, v.y, v.z, 1.f };
++	float t[4], o[4];
++	for (int r = 0; r < 4; r++)
++		t[r] = mv[r] * in[0] + mv[4 + r] * in[1] + mv[8 + r] * in[2] + mv[12 + r] * in[3];
++	for (int r = 0; r < 4; r++)
++		o[r] = pr[r] * t[0] + pr[4 + r] * t[1] + pr[8 + r] * t[2] + pr[12 + r] * t[3];
++	if (!(fabsf(o[3]) > 1e-9f))
++		return false;
++	x = o[0] / o[3];
++	y = o[1] / o[3];
++	return true;
++}
++
++static void widenFullWidthQuads(std::vector<PolyParam>& polys, int first, int last, rend_context& ctx)
++{
++	for (int i = first; i < last; i++)
++	{
++		const PolyParam& pp = polys[i];
++		if (pp.count != 4)
++			continue;
++		float x[4], y[4];
++		bool ok = true;
++		for (int k = 0; k < 4 && ok; k++)
++			ok = n2ToScreen(ctx.verts[pp.first + k], pp, ctx, x[k], y[k]);
++		if (!ok)
++			continue;
++		const float xmin = std::min({ x[0], x[1], x[2], x[3] }), xmax = std::max({ x[0], x[1], x[2], x[3] });
++		const float ymin = std::min({ y[0], y[1], y[2], y[3] }), ymax = std::max({ y[0], y[1], y[2], y[3] });
++		const bool atLeft = fabsf(xmin) < 2.f, atRight = fabsf(xmax - 640.f) < 2.f;
++		if ((!atLeft && !atRight) || xmax - xmin < 8.f)
++			continue;
++		const bool fullHeight = ymin < 2.f && ymax > 478.f;
++		const bool veil = pp.pcw.Texture == 0 || ctx.verts[pp.first].col[3] < 255;
++		const bool band = atLeft && atRight && ymax - ymin < 120.f && (ymin < 2.f || ymax > 478.f);
++		if (!band && !(veil && (fullHeight || (atLeft && atRight))))
++			continue;
++		// upright rectangle: each corner has a partner at the same height
++		int partner[4];
++		for (int k = 0; k < 4 && ok; k++)
++		{
++			const bool left = x[k] - xmin < 1.f;
++			ok = left || xmax - x[k] < 1.f;
++			partner[k] = -1;
++			for (int l = 0; l < 4; l++)
++				if (l != k && fabsf(y[l] - y[k]) < 1.f && (x[l] - xmin < 1.f) != left)
++					partner[k] = l;
++			ok = ok && partner[k] != -1;
++		}
++		if (!ok)
++			continue;
++		Vertex old[4];
++		for (int k = 0; k < 4; k++)
++			old[k] = ctx.verts[pp.first + k];
++		const float extra = 900.f / (xmax - xmin);	// enough for a 32/9 screen
++		for (int k = 0; k < 4; k++)
++		{
++			const bool left = x[k] - xmin < 1.f;
++			if (left ? !atLeft : !atRight)
++				continue;
++			Vertex& v = ctx.verts[pp.first + k];
++			const Vertex& b = old[partner[k]];
++			v.x += (old[k].x - b.x) * extra;
++			v.y += (old[k].y - b.y) * extra;
++			v.z += (old[k].z - b.z) * extra;
++		}
++	}
++}
++
+ static void parseRenderPass(RenderPass& pass, const RenderPass& previousPass, rend_context& ctx, bool primRestart)
+ {
++	if (config::Widescreen && !ctx.isRTT)
++	{
++		widenFullWidthQuads(ctx.global_param_op, previousPass.op_count, pass.op_count, ctx);
++		widenFullWidthQuads(ctx.global_param_pt, previousPass.pt_count, pass.pt_count, ctx);
++		widenFullWidthQuads(ctx.global_param_tr, previousPass.tr_count, pass.tr_count, ctx);
++	}
+ 	const bool perPixel = config::RendererType == RenderType::OpenGL_OIT
+ 			|| config::RendererType == RenderType::DirectX11_OIT
+ 			|| config::RendererType == RenderType::Vulkan_OIT;
+diff --git a/core/hw/sh4/dyna/blockmanager.cpp b/core/hw/sh4/dyna/blockmanager.cpp
+index e9817f7..e6addf8 100644
+--- a/core/hw/sh4/dyna/blockmanager.cpp
++++ b/core/hw/sh4/dyna/blockmanager.cpp
+@@ -3,6 +3,7 @@
+ 	Its based on a simple hashed-lists idea
+ */
+ 
++#include "wildhope/wh_bios.h"
+ #include <algorithm>
+ #include <set>
+ #include <map>
+@@ -494,6 +495,13 @@ void RuntimeBlockInfo::SetProtectedFlags()
+ 		unprotected_blocks++;
+ 		return;
+ 	}
++	// Wild Hope: the interrupt dispatchers of Wild Riders keep their variables next to their code
++	if (wildhope::bios::installed && ((addr & 0x1fffffff) >> 12) == (0x0c1bc000 >> 12))
++	{
++		this->read_only = false;
++		unprotected_blocks++;
++		return;
++	}
+ 	for (u32 addr = this->addr & ~PAGE_MASK; addr < this->addr + sh4_code_size; addr += PAGE_SIZE)
+ 	{
+ 		if (unprotected_pages[(addr & RAM_MASK) / PAGE_SIZE])
+diff --git a/core/hw/sh4/sh4_interrupts.cpp b/core/hw/sh4/sh4_interrupts.cpp
+index 49a3be4..9676dbc 100644
+--- a/core/hw/sh4/sh4_interrupts.cpp
++++ b/core/hw/sh4/sh4_interrupts.cpp
+@@ -10,6 +10,7 @@
+ */
+ 
+ #include "types.h"
++#include "hw/sh4/sh4_mem.h"
+ #include "sh4_interrupts.h"
+ #include "sh4_core.h"
+ #include "sh4_mmr.h"
+@@ -201,7 +202,14 @@ void Do_Exception(u32 epc, Sh4ExceptionCode expEvn)
+ 	assert((expEvn >= Sh4Ex_TlbMissRead && expEvn <= Sh4Ex_SlotIllegalInstr)
+ 			|| expEvn == Sh4Ex_FpuDisabled || expEvn == Sh4Ex_SlotFpuDisabled || expEvn == Sh4Ex_UserBreak);
+ 	if (Sh4cntx.sr.BL != 0)
++	{
++#ifdef WH_TEST
++		Sh4Context& c = p_sh4rcb->cntx;
++		ERROR_LOG(SH4, "blocked exception epc %08x evt %x pr %08x sp %08x vbr %08x spc %08x ssr %08x r0-7 %x %x %x %x %x %x %x %x", epc, (u32)expEvn, c.pr, c.r[15], c.vbr, c.spc, c.ssr, c.r[0],c.r[1],c.r[2],c.r[3],c.r[4],c.r[5],c.r[6],c.r[7]);
++		FILE *f = fopen("/root/work/t/crash.bin", "wb"); fwrite(GetMemPtr(0x0c000000, RAM_SIZE), 1, RAM_SIZE, f); fclose(f);
++#endif
+ 		throw FlycastException("Fatal: SH4 exception when blocked");
++	}
+ 	CCN_EXPEVT = expEvn;
+ 
+ 	Sh4cntx.ssr = Sh4cntx.sr.getFull();
+diff --git a/core/reios/reios.cpp b/core/reios/reios.cpp
+index 0ecde79..aeb9d96 100644
+--- a/core/reios/reios.cpp
++++ b/core/reios/reios.cpp
+@@ -19,6 +19,9 @@
+ #include "hw/sh4/sh4_mem.h"
+ #include "hw/holly/sb.h"
+ #include "hw/naomi/naomi_cart.h"
++#include "wildhope/wh_bios.h"
++#include "cfg/cfg.h"
++#include "hw/sh4/sh4_mmr.h"
+ #include "hw/aica/aica.h"
+ #include "hw/aica/aica_if.h"
+ #include "hw/pvr/pvr_regs.h"
+@@ -620,7 +623,7 @@ static void reios_setup_naomi(u32 boot_addr) {
+ 	ctx.spc = 0x0c041738;
+ 	ctx.sgr = 0x0cbfffb0;
+ 	ctx.dbr = 0x00000fff;
+-	ctx.vbr = 0x0c000000;
++	ctx.vbr = 0x0c008000;
+ 	ctx.pr = 0xac0195ee;
+ 	ctx.fpul = 0x000001e0;
+ 	ctx.pc = boot_addr;
+@@ -638,6 +641,16 @@ static void reios_boot()
+ {
+ 	NOTICE_LOG(REIOS, "-----------------");
+ 	NOTICE_LOG(REIOS, "REIOS: Booting up");
++#ifdef WH_TEST
++	{
++		Sh4Context& c = p_sh4rcb->cntx;
++		static int n;
++		NOTICE_LOG(REIOS, "reset #%d pc %08x jdyn %08x spc %08x ssr %08x vbr %08x intevt %x expevt %x pr %08x r0-15 %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x", n, c.pc, c.jdyn, c.spc, c.ssr, c.vbr, CCN_INTEVT, CCN_EXPEVT, c.pr,
++			c.r[0],c.r[1],c.r[2],c.r[3],c.r[4],c.r[5],c.r[6],c.r[7],c.r[8],c.r[9],c.r[10],c.r[11],c.r[12],c.r[13],c.r[14],c.r[15]);
++		if (false) { FILE *f = fopen("/root/work/t/reset.bin", "wb"); fwrite(GetMemPtr(0x0c000000, RAM_SIZE), 1, RAM_SIZE, f); fclose(f); }
++		n++;
++	}
++#endif
+ 	NOTICE_LOG(REIOS, "-----------------");
+ 	//setup syscalls
+ 	//find boot file
+@@ -678,21 +691,36 @@ static void reios_boot()
+ 				WARN_LOG(REIOS, "No cartridge loaded");
+ 				return;
+ 			}
+-			u32 data_size = 4;
+-			u32* sz = (u32*)CurrentCartridge->GetPtr(0x368, data_size);
+-			if (sz == nullptr || data_size != 4)
++			// Use the segment table of the cartridge header, like the real BIOS does
++			u32 data_size = sizeof(RomBootID);
++			const RomBootID *bootId = (const RomBootID *)CurrentCartridge->GetPtr(0, data_size);
++			if (bootId == nullptr || data_size < sizeof(RomBootID))
+ 				throw FlycastException(i18n::Ts("Naomi boot failure"));
+-
+-			const u32 size = *sz;
+-
+-			data_size = 1;
+-			if (size > RAM_SIZE || CurrentCartridge->GetPtr(size - 1, data_size) == nullptr)
+-				throw FlycastException(i18n::Ts("Invalid cart size"));
+-
+-			data_size = size;
+-			WriteMemBlock_nommu_ptr(0x0c020000, (u32*)CurrentCartridge->GetPtr(0, data_size), size);
+-
+-			reios_setup_naomi(0x0c021000);
++			RomBootID header = *bootId;
++			const bool testMode = config::loadBool("wildhope", "bootTest", false);	// arcade settings screens
++			for (const auto& seg : testMode ? header.testLoad : header.gameLoad)
++			{
++				if (seg[0] == 0xffffffff || seg[2] == 0)
++					break;
++				const u32 dest = seg[1] & 0x1fffffff;
++				if (dest < 0x0c000000 || dest + seg[2] > 0x0c000000 + RAM_SIZE)
++					throw FlycastException(i18n::Ts("Invalid cart size"));
++				NOTICE_LOG(REIOS, "Loading segment rom %x -> ram %x size %x", seg[0], dest, seg[2]);
++				for (u32 done = 0; done < seg[2]; )
++				{
++					u32 chunk = seg[2] - done;
++					void *src = CurrentCartridge->GetPtr(seg[0] + done, chunk);
++					if (src == nullptr || chunk == 0)
++						throw FlycastException(i18n::Ts("Naomi boot failure"));
++					chunk = std::min(chunk, seg[2] - done);
++					memcpy(GetMemPtr(dest + done, chunk), src, chunk);
++					done += chunk;
++				}
++			}
++			// The BIOS leaves a copy of the header there
++			memcpy(GetMemPtr(0x0c01f400, sizeof(header)), &header, sizeof(header));
++			wildhope::bios::install();
++			reios_setup_naomi(testMode ? header.testPC : header.gamePC);
+ 		}
+ 	}
+ }
+@@ -722,6 +750,10 @@ void DYNACALL reios_trap(Sh4Context *ctx, u32 op)
+ 
+ 	auto it = hooks.find(mapd);
+ 	if (it == hooks.end()) {
++		if (wildhope::bios::trap(*ctx, pc)) {
++			ctx->pc = ctx->pr;
++			return;
++		}
+ 		ERROR_LOG(REIOS, "Unknown trap vector %08x pc %08x", mapd, pc);
+ 		return;
+ 	}
+diff --git a/core/sdl/sdl.cpp b/core/sdl/sdl.cpp
+index 04e6a60..395b788 100644
+--- a/core/sdl/sdl.cpp
++++ b/core/sdl/sdl.cpp
+@@ -32,6 +32,8 @@
+ #include "switch_gamepad.h"
+ #endif
+ #include "dreamlink.h"
++#include "wildhope/wildhope.h"
++#include "wildhope/wh_config.h"
+ #include "oslib/i18n.h"
+ #include <unordered_map>
+ #include <algorithm>
+@@ -42,8 +44,8 @@
+ static SDL_Window* window = NULL;
+ static u32 windowFlags;
+ 
+-#define WINDOW_WIDTH  640
+-#define WINDOW_HEIGHT  480
++#define WINDOW_WIDTH  1280
++#define WINDOW_HEIGHT  720
+ 
+ static std::unordered_map<u32, std::shared_ptr<SDLMouse>> sdl_mice;
+ static std::shared_ptr<SDLKeyboardDevice> sdl_keyboard;
+@@ -74,6 +76,8 @@ static struct SDLDeInit
+ 
+ static void sdl_open_joystick(int index)
+ {
++	// Pads are handled by wildhope::input
++	return;
+ 	if (settings.naomi.slave)
+ 		return;
+ 	SDL_Joystick *pJoystick = SDL_JoystickOpen(index);
+@@ -119,7 +123,7 @@ static void setWindowTitleGame()
+ 		else
+ 			title = settings.content.title;
+ 	}
+-	SDL_SetWindowTitle(window, ("Flycast - " + title).c_str());
++	SDL_SetWindowTitle(window, "Wild Riders Arcade 4K");
+ }
+ 
+ static void captureMouse(bool capture)
+@@ -142,7 +146,7 @@ static void captureMouse(bool capture)
+ 		{
+ 			if (config::UseRawInput)
+ 				SDL_ShowCursor(SDL_DISABLE);
+-			SDL_SetWindowTitle(window, "Flycast - mouse capture");
++			
+ 			mouseCaptured = true;
+ 		}
+ 	}
+@@ -153,7 +157,7 @@ static void emuEventCallback(Event event, void *)
+ 	switch (event)
+ 	{
+ 	case Event::Terminate:
+-		SDL_SetWindowTitle(window, "Flycast");
++		SDL_SetWindowTitle(window, "Wild Riders Arcade 4K");
+ 		sdl_stopHaptic(0);
+ 		break;
+ 	case Event::Pause:
+@@ -235,7 +239,7 @@ void input_sdl_init()
+ 		if (rv > 0)
+ 			DEBUG_LOG(INPUT ,"%d mappings loaded from %s", rv, db.c_str());
+ 
+-		if (SDL_InitSubSystem(SDL_INIT_JOYSTICK) < 0)
++		if (SDL_InitSubSystem(SDL_INIT_JOYSTICK | SDL_INIT_GAMECONTROLLER) < 0)
+ 			die("SDL: error initializing Joystick subsystem");
+ 	}
+ 	sdlDeInit.initialized = true;
+@@ -425,19 +429,12 @@ void input_sdl_handle()
+ 					};
+ 					if (event.type == SDL_KEYDOWN)
+ 					{
+-						// Left-Alt + Left-CTRL toggles mouse capture
+-						if ((event.key.keysym.mod & KMOD_LALT) && (event.key.keysym.mod & KMOD_LCTRL)
+-								&& !(is_key_mapped(SDL_SCANCODE_LALT) || is_key_mapped(SDL_SCANCODE_LCTRL)))
+-						{
+-							captureMouse(!mouseCaptured);
+-							break;
+-						}
+ 						// Barcode scanner
+ 						if (card_reader::barcodeAvailable() && handleBarcodeScanner(event))
+ 							break;
+ 					}
+ 					if (!config::UseRawInput)
+-						sdl_keyboard->input(event.key.keysym.scancode, event.type == SDL_KEYDOWN);
++						wildhope::input::key(event.key.keysym.scancode, event.type == SDL_KEYDOWN);
+ 				}
+ 				break;
+ 
+@@ -604,8 +601,16 @@ void input_sdl_handle()
+ 				sdl_close_joystick((SDL_JoystickID)event.jdevice.which);
+ 				break;
+ 
++			case SDL_CONTROLLERDEVICEADDED:
++				wildhope::input::padAdded(event.cdevice.which);
++				break;
++			case SDL_CONTROLLERDEVICEREMOVED:
++				wildhope::input::padRemoved(event.cdevice.which);
++				break;
++
+ 			case SDL_DROPFILE:
+-				gui_start_game(event.drop.file);
++				if (!gameRunning)
++					wildhope::dropFile(event.drop.file);
+ 				SDL_free(event.drop.file);
+ 				break;
+ 
+@@ -644,6 +649,7 @@ void input_sdl_handle()
+ 				break;
+ 		}
+ 	}
++	wildhope::input::update();
+ }
+ 
+ void sdlReceiveSlaveKeyboardEvent(u16 scancode, bool pressed)
+@@ -666,6 +672,24 @@ void sdlReceiveSlaveKeyboardEvent(u16 scancode, bool pressed)
+ 
+ static float hdpiScaling = 1.f;
+ 
++// 0 full screen, 1 720p, 2 1080p, 3 1440p
++void sdl_wh_window(int mode)
++{
++	if (window == nullptr)
++		return;
++	if (mode == 0)
++		SDL_SetWindowFullscreen(window, SDL_WINDOW_FULLSCREEN_DESKTOP);
++	else
++	{
++		static const int sizes[][2] { { 1280, 720 }, { 1920, 1080 }, { 2560, 1440 } };
++		SDL_SetWindowFullscreen(window, 0);
++		SDL_RestoreWindow(window);
++		SDL_SetWindowSize(window, sizes[mode - 1][0], sizes[mode - 1][1]);
++		SDL_SetWindowPosition(window, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
++	}
++	window_fullscreen = mode == 0;
++}
++
+ bool sdl_update_display_metrics(SDL_Window *window, u32 windowFlags)
+ {
+ 	float oldPointScale = settings.display.pointScale;
+@@ -829,6 +853,7 @@ bool sdl_recreate_window(u32 flags)
+ 		settings.display.uiScale = 1.4f;
+ 	}
+ #else
++	hdpiScaling = 1.f;	// the size chosen in the launcher is in real pixels
+ 	windowPos.x = config::loadInt("window", "left", windowPos.x);
+ 	windowPos.y = config::loadInt("window", "top", windowPos.y);
+ 	windowPos.w = config::loadInt("window", "width", windowPos.w);
+@@ -878,7 +903,7 @@ bool sdl_recreate_window(u32 flags)
+ 	flags |= SDL_WINDOW_FULLSCREEN;
+ #endif
+ 
+-	window = SDL_CreateWindow("Flycast", windowPos.x, windowPos.y,
++	window = SDL_CreateWindow("Wild Riders Arcade 4K", windowPos.x, windowPos.y,
+ 			windowPos.w * hdpiScaling, windowPos.h * hdpiScaling, flags);
+ 	if (window == nullptr)
+ 	{
+diff --git a/core/ui/gui.cpp b/core/ui/gui.cpp
+index 53c84d8..89cb05a 100644
+--- a/core/ui/gui.cpp
++++ b/core/ui/gui.cpp
+@@ -17,6 +17,7 @@
+     along with Flycast.  If not, see <https://www.gnu.org/licenses/>.
+  */
+ #include "gui.h"
++#include "wildhope/wildhope.h"
+ #include "rend/osd.h"
+ #include "cfg/cfg.h"
+ #include "imgui.h"
+@@ -73,6 +74,7 @@ GuiState gui_state = GuiState::Main;
+ static bool commandLineStart;
+ std::string launchOnExitUri;
+ static u32 mouseButtons;
++static u32 mouseTaps;	// buttons pressed since the last frame, even if already released
+ static int mouseX, mouseY;
+ static float mouseWheel;
+ static bool mouseTouchscreen;
+@@ -121,6 +123,7 @@ void gui_init()
+ 	if (inited)
+ 		return;
+ 	inited = true;
++	wildhope::init();
+ 
+ 	IMGUI_CHECKVERSION();
+ 	ImGui::CreateContext();
+@@ -296,7 +299,10 @@ void gui_set_mouse_position(int x, int y, bool touchscreen)
+ void gui_set_mouse_button(int button, bool pressed, bool touchscreen)
+ {
+ 	if (pressed)
++	{
+ 		mouseButtons |= 1 << button;
++		mouseTaps |= 1 << button;
++	}
+ 	else
+ 		mouseButtons &= ~(1 << button);
+ 	mouseTouchscreen = touchscreen;
+@@ -325,7 +331,8 @@ static void gui_newFrame()
+ 		io.AddMouseWheelEvent(0, -mouseWheel / 16);
+ 		mouseWheel = 0;
+ 	}
+-	io.AddMouseButtonEvent(ImGuiMouseButton_Left, (mouseButtons & (1 << 0)) != 0);
++	io.AddMouseButtonEvent(ImGuiMouseButton_Left, ((mouseButtons | mouseTaps) & (1 << 0)) != 0);
++	mouseTaps = 0;
+ 	io.AddMouseButtonEvent(ImGuiMouseButton_Right, (mouseButtons & (1 << 1)) != 0);
+ 	io.AddMouseButtonEvent(ImGuiMouseButton_Middle, (mouseButtons & (1 << 2)) != 0);
+ 	io.AddMouseButtonEvent(3, (mouseButtons & (1 << 3)) != 0);
+@@ -417,6 +424,7 @@ void gui_open_settings()
+ 				vgamepad::hide();
+ 				try {
+ 					emu.stop();
++					wildhope::resetFocus();
+ 					gui_setState(GuiState::Commands);
+ 				} catch (const FlycastException& e) {
+ 					gui_stop_game(e.what());
+@@ -473,10 +481,12 @@ void gui_stop_game(const std::string& message)
+ 	{
+ 		// Exit to main menu
+ 		emu.unloadGame();
++		settings.content.path.clear();
++		wildhope::resetFocus();
+ 		gui_setState(GuiState::Main);
+ 		reset_vmus();
+ 		if (!message.empty())
+-			gui_error(Ts("Flycast has stopped.") + "\n\n" + message);
++			gui_error(message);
+ 	}
+ 	else
+ 	{
+@@ -687,32 +697,12 @@ static void gui_display_commands()
+ 
+ void error_popup()
+ {
+-	if (!error_msg_shown && !error_msg.empty())
++	if (!error_msg.empty())
+ 	{
+-		ImVec2 padding = ScaledVec2(20, 20);
+-		ImguiStyleVar _(ImGuiStyleVar_WindowPadding, padding);
+-		ImguiStyleVar _1(ImGuiStyleVar_ItemSpacing, padding);
+-		ImGui::OpenPopup("Error");
+-		if (ImGui::BeginPopupModal("Error", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoScrollbar))
+-		{
+-			ImGui::PushTextWrapPos(ImGui::GetCursorPos().x + uiScaled(400.f));
+-			ImGui::TextWrapped("%s", error_msg.c_str());
+-			{
+-				ImguiStyleVar _(ImGuiStyleVar_FramePadding, ScaledVec2(16, 3));
+-				float currentwidth = ImGui::GetContentRegionAvail().x;
+-				ImGui::SetCursorPosX((currentwidth - uiScaled(80.f)) / 2.f + ImGui::GetStyle().WindowPadding.x);
+-				if (ImGui::Button(T("OK"), ScaledVec2(80.f, 0)))
+-				{
+-					error_msg.clear();
+-					ImGui::CloseCurrentPopup();
+-				}
+-			}
+-			ImGui::SetItemDefaultFocus();
+-			ImGui::PopTextWrapPos();
+-			ImGui::EndPopup();
+-		}
+-		error_msg_shown = true;
++		wildhope::say(error_msg, true, 12);
++		error_msg.clear();
+ 	}
++	error_msg_shown = true;
+ }
+ 
+ static void contentpath_warning_popup()
+@@ -772,15 +762,8 @@ static void contentpath_warning_popup()
+ 
+ void os_notify(const char *msg, int durationMs, const char *details)
+ {
+-	if (gui_state != GuiState::Closed && gui_state != GuiState::Pause)
+-	{
+-		std::lock_guard<std::mutex> _{osd_message_mutex};
+-		osd_message = msg;
+-		osd_message_end = getTimeMs() + durationMs;
+-	}
+-	else {
+-		toast.show(msg, details != nullptr ? details : "", durationMs);
+-	}
++	// The game has its own messages (wildhope::notify)
++	NOTICE_LOG(COMMON, "%s %s", msg, details != nullptr ? details : "");
+ }
+ 
+ static std::string get_notification()
+@@ -1235,88 +1218,14 @@ static bool checkUWPProtocolActivation()
+ 
+ static void gui_display_loadscreen()
+ {
+-	drawBoxartBackground();
+-	centerNextWindow();
+-	ImGui::SetNextWindowSize(ScaledVec2(330, 0));
+-	ImGui::SetNextWindowBgAlpha(0.8f);
+-	ImguiStyleVar _(ImGuiStyleVar_WindowPadding, ScaledVec2(20, 20));
+-
+-    if (ImGui::Begin("##loading", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_AlwaysAutoResize))
+-    {
+-		ImguiStyleVar _(ImGuiStyleVar_FramePadding, ScaledVec2(20, 10));
+-		ImGui::AlignTextToFramePadding();
+-		ImGui::SetCursorPosX(uiScaled(20.f));
+-		try {
+-			const char *label = gameLoader.getProgress().label;
+-			if (label == nullptr)
+-			{
+-				if (gameLoader.ready())
+-					label = T("Starting...");
+-				else
+-					label = T("Loading...");
+-			}
+-			
+-			const bool customTexPreloading = custom_texture.isPreloading();
+-
+-			if (gameLoader.ready() && !customTexPreloading)
+-			{
+-				if (NetworkHandshake::instance != nullptr)
+-				{
+-					networkStatus = NetworkHandshake::instance->start();
+-					gui_setState(GuiState::NetworkStart);
+-				}
+-				else
+-				{
+-					gui_setState(GuiState::Closed);
+-					ImGui::Text("%s", label);
+-				}
+-			}
+-			else
+-			{
+-				int texLoaded = 0;
+-				int texTotal = 0;
+-				size_t loaded_size_b = 0;
+-				custom_texture.getPreloadProgress(texLoaded, texTotal, loaded_size_b);
+-				
+-				ImGui::Text("%s", label);
+-				float progress = 0;
+-				char overlay[64] = "";
+-				
+-				if (!gameLoader.ready())
+-				{
+-					progress = gameLoader.getProgress().progress;
+-				}
+-				else if (customTexPreloading)
+-				{
+-					ImGui::Spacing();
+-					ImGui::Text("%s", T("Preloading custom textures"));
+-					progress = (texTotal == -1 || texTotal == 0) ? 0.f : (float)texLoaded / (float)texTotal;
+-					if (texTotal == -1)
+-						snprintf(overlay, sizeof(overlay), "%s", T("Preparing..."));
+-					else
+-					{
+-						float loaded_size_mb = (float)loaded_size_b / (1024 * 1024);
+-						snprintf(overlay, sizeof(overlay), "%d / %d (%.1f MB)", texLoaded, texTotal, loaded_size_mb);
+-					}
+-				}
+-				
+-				ImguiStyleColor _(ImGuiCol_PlotHistogram, ImVec4(0.557f, 0.268f, 0.965f, 1.f));
+-				ImGui::ProgressBar(progress, ImVec2(-1, uiScaled(20.f)), overlay);
+-
+-				float currentwidth = ImGui::GetContentRegionAvail().x;
+-				ImGui::SetCursorPosX((currentwidth - uiScaled(100.f)) / 2.f + ImGui::GetStyle().WindowPadding.x);
+-				if (ImGui::Button(T("Cancel"), ScaledVec2(100.f, 0)))
+-					gameLoader.cancel();
+-			}
+-		} catch (const FlycastException& ex) {
+-			ERROR_LOG(BOOT, "%s", ex.what());
+-#ifdef TEST_AUTOMATION
+-			die("Game load failed");
+-#endif
+-			gui_stop_game(ex.what());
+-		}
+-    }
+-    ImGui::End();
++	try {
++		wildhope::drawLoading(gameLoader.getProgress().progress);
++		if (gameLoader.ready())
++			gui_setState(GuiState::Closed);
++	} catch (const FlycastException& ex) {
++		ERROR_LOG(BOOT, "%s", ex.what());
++		gui_stop_game(ex.what());
++	}
+ }
+ 
+ void gui_display_ui()
+@@ -1356,15 +1265,14 @@ void gui_display_ui()
+ 		gui_display_settings();
+ 		break;
+ 	case GuiState::Commands:
+-		gui_display_commands();
++		wildhope::drawPause();
+ 		break;
+ 	case GuiState::Pause:
+ 		toast.draw();
+ 		drawPauseIcon();
+ 		break;
+ 	case GuiState::Main:
+-		//gui_display_demo();
+-		gui_display_content();
++		wildhope::drawLauncher();
+ 		break;
+ 	case GuiState::Closed:
+ 		break;
+@@ -1438,7 +1346,7 @@ void gui_draw_osd()
+ #endif
+ 		if (!toast.draw())
+ 		{
+-			std::string message = getFPSNotification();
++			std::string message;
+ 			if (!message.empty())
+ 			{
+ 				const float maxW = uiScaled(640.f);
+@@ -1467,7 +1375,7 @@ void gui_draw_osd()
+ 	}
+ 	if (!settings.raHardcoreMode)
+ 		lua::overlay();
+-	vgamepad::draw();
++	wildhope::drawHud();
+     ImGui::Render();
+ 	uiThreadRunner.execTasks();
+ }
+diff --git a/core/ui/gui_font.cpp b/core/ui/gui_font.cpp
+index 3e3f1b2..1a8089a 100644
+--- a/core/ui/gui_font.cpp
++++ b/core/ui/gui_font.cpp
+@@ -17,6 +17,7 @@
+  along with Flycast.  If not, see <https://www.gnu.org/licenses/>.
+  */
+ #include "gui_font.h"
++#include "wildhope/wildhope.h"
+ #include "gui.h"
+ #include "settings.h"
+ #include "oslib/resources.h"
+@@ -274,6 +275,8 @@ void gui_loadFonts()
+ 	boldFontConfig.MergeMode = true;
+ 	boldFontConfig.DstFont = boldFont;
+ 	
++	wildhope::loadFonts();
++	return;
+ 	std::vector<FontEntry> fonts;
+ 	std::vector<FontEntry> boldFonts;
+ 	fontConfig.Flags |= ImFontFlags_NoLoadError;
+diff --git a/core/ui/mainui.cpp b/core/ui/mainui.cpp
+index b79559c..d5d18a0 100644
+--- a/core/ui/mainui.cpp
++++ b/core/ui/mainui.cpp
+@@ -18,6 +18,7 @@
+ */
+ 
+ #include "mainui.h"
++#include "wildhope/wildhope.h"
+ #include "hw/pvr/Renderer_if.h"
+ #include "gui.h"
+ #include "oslib/oslib.h"
+@@ -52,7 +53,7 @@ bool mainui_rend_frame()
+ 			return false;
+ 		}
+ #ifndef TARGET_IPHONE
+-		std::this_thread::sleep_for(std::chrono::milliseconds(16));
++		std::this_thread::sleep_for(std::chrono::milliseconds(8));
+ #endif
+ 	}
+ 	else
+@@ -60,6 +61,9 @@ bool mainui_rend_frame()
+ 		try {
+ 			if (!emu.render())
+ 				return false;
++#ifdef WH_TEST
++			wildhope::testFrameEnd();
++#endif
+ 			if (config::ProfilerEnabled && config::ProfilerDrawToGUI)
+ 				gui_display_profiler();
+ 		} catch (const RendererException& e) {
+@@ -84,6 +88,8 @@ void mainui_init()
+ {
+ 	if (!rend_init_renderer()) {
+ 		ERROR_LOG(RENDERER, "Renderer initialization failed");
++		if (wildhope::rendererFailed())
++			return;
+ 		gui_error(i18n::T("Renderer initialization failed.\nPlease select a different graphics API"));
+ 	}
+ }
+@@ -98,8 +104,8 @@ void mainui_loop(bool forceStart)
+ 	ThreadName _("Flycast-rend");
+ 	if (forceStart)
+ 		mainui_enabled = true;
+-	mainui_init();
+ 	RenderType currentRenderer = config::RendererType;
++	mainui_init();
+ 
+ 	while (mainui_enabled)
+ 	{
+@@ -141,9 +147,9 @@ void mainui_loop(bool forceStart)
+ 					}
+ 				}
+ 			}
+-			mainui_init();
+ 			forceReinit = false;
+ 			currentRenderer = config::RendererType;
++			mainui_init();
+ 		}
+ 
+ 		fc_profiler::endThread(config::ProfilerFrameWarningTime);
+diff --git a/resources/resources.cmake b/resources/resources.cmake
+index 9bf4830..85b8cc8 100644
+--- a/resources/resources.cmake
++++ b/resources/resources.cmake
+@@ -35,7 +35,13 @@ if(NOT LIBRETRO)
+     cmrc_add_resources(flycast-resources
+             fonts/Roboto-Medium.ttf.zip
+             fonts/Roboto-Bold.ttf.zip
++            fonts/Knewave-Regular.ttf.zip
++            fonts/Bangers-Regular.ttf.zip
++            fonts/ComicNeue-Bold.ttf.zip
+             fonts/fa-solid-900.ttf.zip)
++    cmrc_add_resources(flycast-resources
++            WHENCE resources
++            resources/picture/wildriders_arcade.jpg)
+     if(ANDROID OR IOS)
+         cmrc_add_resources(flycast-resources
+                 WHENCE resources
+diff --git a/shell/windows/flycast.rc b/shell/windows/flycast.rc
+index 5778f56..d8143cd 100644
+--- a/shell/windows/flycast.rc
++++ b/shell/windows/flycast.rc
+@@ -1,18 +1,6 @@
+-// Microsoft Visual C++ generated resource script.
+-//
+ #include "resource.h"
+-#include "../../core/version.h"
+ 
+-/////////////////////////////////////////////////////////////////////////////
+-//
+-// Icon
+-//
+-
+-// Icon with lowest ID value placed first to ensure application icon
+-// remains consistent on all systems.
+-IDI_ICON1               ICON                    "flycast.ico"
+-
+-/////////////////////////////////////////////////////////////////////////////
++IDI_ICON1               ICON                    "../../wildhope/wildhope.ico"
+ 
+ 1 VERSIONINFO
+ FILEVERSION     1,0,0,0
+@@ -22,18 +10,17 @@ BEGIN
+   BEGIN
+     BLOCK "040904E4"
+     BEGIN
+-      VALUE "CompanyName", "Flycast Team"
+-      VALUE "FileDescription", "Flycast"
+-      VALUE "FileVersion", GIT_VERSION
+-      VALUE "InternalName", "flycast"
+-      VALUE "LegalCopyright", "Copyright various authors. Released under the GNU General Public License."
+-      VALUE "OriginalFilename", "flycast.exe"
+-      VALUE "ProductName", "Flycast is a multiplatform Sega Dreamcast, Naomi and Atomiswave emulator"
+-      VALUE "ProductVersion", GIT_VERSION
++      VALUE "FileDescription", "Wild Riders Arcade 4K"
++      VALUE "FileVersion", "1.0.0"
++      VALUE "InternalName", "Wild Riders Arcade 4K"
++      VALUE "LegalCopyright", "GPLv2. Based on Flycast (flyinghead and contributors)."
++      VALUE "OriginalFilename", "Wild Riders Arcade 4K.exe"
++      VALUE "ProductName", "Wild Riders Arcade 4K"
++      VALUE "ProductVersion", "1.0.0"
+     END
+   END
+   BLOCK "VarFileInfo"
+   BEGIN
+     VALUE "Translation", 0x409, 1252
+   END
+-END
+\ No newline at end of file
++END
