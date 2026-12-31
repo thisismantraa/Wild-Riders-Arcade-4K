@@ -37,6 +37,12 @@ Le programme change tout seul de moteur graphique après quelques secondes. Tu p
 SAUVEGARDES
 Tout est dans le dossier « data » à côté de Wild Riders Arcade 4K.exe. Garde-le si tu changes de version.
 
+MISES À JOUR
+Quand une nouvelle version existe, le lanceur l'affiche : METTRE À JOUR la télécharge depuis GitHub, l'installe et
+redémarre. Ta ROM, ta sauvegarde et tes réglages sont gardés. Pour passer de 1.0 ou 1.1 à 1.2 : remplace une fois
+le programme à la main, en gardant « data » et « wildriders.cfg ».
+Pour désactiver la recherche : JEU & SON > Chercher les mises à jour.
+
 LICENCE
 Wild Riders Arcade 4K est construit sur l'émulateur Flycast (https://github.com/flyinghead/flycast), licence GPL 2.
 Les modifications et le script de construction sont dans « source ». Si tu partages le programme, laisse les dossiers
@@ -47,3 +53,6 @@ VERSION 1.1
 Vulkan corrigé, avec passage automatique à DirectX 11 en cas de souci. Jeu calé sur l'écran et textures préparées
 petit à petit, contre les saccades. Tailles de fenêtre selon le moniteur, 1920x1080 compris. Portugais du Brésil.
 Le compteur d'images affiche aussi la taille réelle de l'image.
+
+VERSION 1.2
+Mise à jour depuis le lanceur, sans rien perdre.

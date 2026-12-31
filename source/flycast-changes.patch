@@ -1,5 +1,5 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index 01152335f..76d9c83e1 100644
+index 01152335f..58a366a41 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
 @@ -76,6 +76,7 @@ if(NOT APPLE AND (NOT UNIX OR CMAKE_SYSTEM_NAME MATCHES "DragonFly|FreeBSD|OpenB
@@ -42,7 +42,7 @@ index 01152335f..76d9c83e1 100644
  target_sources(${PROJECT_NAME} PRIVATE
  		core/build.h
  		core/chd.h
-@@ -1099,6 +1107,18 @@ target_sources(${PROJECT_NAME} PRIVATE
+@@ -1099,6 +1107,20 @@ target_sources(${PROJECT_NAME} PRIVATE
  		core/cheats.h
  		core/emulator.h
  		core/nullDC.cpp
@@ -58,10 +58,12 @@ index 01152335f..76d9c83e1 100644
 +		core/wildhope/wh_ui.cpp
 +        core/wildhope/wh_lang.cpp
 +        core/wildhope/wh_pace.cpp
++        core/wildhope/wh_update.cpp
++        core/wildhope/wh_update.h
  		core/serialize.cpp
  		core/serialize.h
  		core/stbi.h
-@@ -1492,7 +1512,7 @@ if(NOT LIBRETRO)
+@@ -1492,7 +1514,7 @@ if(NOT LIBRETRO)
  			endif()
  			set_target_properties(${PROJECT_NAME} PROPERTIES RESOURCE "${ResourceFiles}")
  		else()
@@ -70,6 +72,15 @@ index 01152335f..76d9c83e1 100644
  				target_include_directories(${PROJECT_NAME} PRIVATE core/deps/Spout/SPOUTSDK/SpoutGL)
  				target_include_directories(${PROJECT_NAME} PRIVATE core/deps/Spout/SPOUTSDK/SpoutDirectX/SpoutDX)
  				SET(SPOUT_BUILD_CMT OFF CACHE BOOL "For Visual Studio - build /MT to link runtime libraries" FORCE)
+@@ -1505,7 +1527,7 @@ if(NOT LIBRETRO)
+ 			endif()
+ 
+ 			target_sources(${PROJECT_NAME} PRIVATE shell/windows/flycast.rc)
+-			target_link_libraries(${PROJECT_NAME} PRIVATE dsound winmm ws2_32 wsock32 xinput9_1_0 cfgmgr32 wininet psapi setupapi)
++			target_link_libraries(${PROJECT_NAME} PRIVATE dsound winmm ws2_32 wsock32 xinput9_1_0 cfgmgr32 wininet version psapi setupapi)
+ 		endif()
+ 	endif()
+ endif()
 diff --git a/core/audio/audiobackend_null.cpp b/core/audio/audiobackend_null.cpp
 index a0329dc25..f3a3888b0 100644
 --- a/core/audio/audiobackend_null.cpp
@@ -2126,6 +2137,26 @@ index b79559cb1..6bfa93507 100644
  		}
  
  		fc_profiler::endThread(config::ProfilerFrameWarningTime);
+diff --git a/core/windows/winmain.cpp b/core/windows/winmain.cpp
+index e80c0daa7..db3c105aa 100644
+--- a/core/windows/winmain.cpp
++++ b/core/windows/winmain.cpp
+@@ -36,6 +36,7 @@
+ #include "sdl/sdl.h"
+ #include "emulator.h"
+ #include "ui/mainui.h"
++#include "wildhope/wh_update.h"
+ #include "oslib/directory.h"
+ #include "oslib/i18n.h"
+ #include "dynlink.h"
+@@ -381,6 +382,7 @@ int main(int argc, char* argv[])
+ 
+ 	flycast_term();
+ 	os_UninstallFaultHandler();
++	wildhope::update::finish();
+ 	WSACleanup();
+ 
+ 	return 0;
 diff --git a/resources/resources.cmake b/resources/resources.cmake
 index 9bf4830a7..85b8cc8e9 100644
 --- a/resources/resources.cmake
@@ -2145,7 +2176,7 @@ index 9bf4830a7..85b8cc8e9 100644
          cmrc_add_resources(flycast-resources
                  WHENCE resources
 diff --git a/shell/windows/flycast.rc b/shell/windows/flycast.rc
-index 5778f564e..415b5ba5d 100644
+index 5778f564e..4a14c2805 100644
 --- a/shell/windows/flycast.rc
 +++ b/shell/windows/flycast.rc
 @@ -1,39 +1,26 @@
@@ -2169,8 +2200,8 @@ index 5778f564e..415b5ba5d 100644
  1 VERSIONINFO
 -FILEVERSION     1,0,0,0
 -PRODUCTVERSION  1,0,0,0
-+FILEVERSION     1,1,0,0
-+PRODUCTVERSION  1,1,0,0
++FILEVERSION     1,2,0,0
++PRODUCTVERSION  1,2,0,0
  BEGIN
    BLOCK "StringFileInfo"
    BEGIN
@@ -2185,12 +2216,12 @@ index 5778f564e..415b5ba5d 100644
 -      VALUE "ProductName", "Flycast is a multiplatform Sega Dreamcast, Naomi and Atomiswave emulator"
 -      VALUE "ProductVersion", GIT_VERSION
 +      VALUE "FileDescription", "Wild Riders Arcade 4K"
-+      VALUE "FileVersion", "1.1.0"
++      VALUE "FileVersion", "1.2.0"
 +      VALUE "InternalName", "Wild Riders Arcade 4K"
 +      VALUE "LegalCopyright", "GPLv2. Based on Flycast (flyinghead and contributors)."
 +      VALUE "OriginalFilename", "Wild Riders Arcade 4K.exe"
 +      VALUE "ProductName", "Wild Riders Arcade 4K"
-+      VALUE "ProductVersion", "1.1.0"
++      VALUE "ProductVersion", "1.2.0"
      END
    END
    BLOCK "VarFileInfo"

@@ -25,6 +25,7 @@ struct Settings
 	int rewindMemory = 768;	// MB
 	int fastSpeed = 3;		// 2, 3, 4, 0 = max
 	bool multithread = true;
+	bool updates = true;	// look for a new version when the launcher opens
 	// cheats
 	bool cheatPolice = false;
 	int cheatPoints = 1;	// 1, 2, 5, 10

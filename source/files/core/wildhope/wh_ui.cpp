@@ -3,6 +3,7 @@
 #include "wildhope.h"
 #include "wh_config.h"
 #include "wh_rewind.h"
+#include "wh_update.h"
 #include "types.h"
 #include "emulator.h"
 #include "cfg/option.h"
@@ -440,6 +441,10 @@ static void pageGame()
 		L("La vitesse tant que la touche est tenue.", "The speed while the key is held."), [](int d) { cycle(opt.fastSpeed, {2, 3, 4, 0}, d); });
 	row(L("Processeur", "Processor"), opt.multithread ? L("MULTI-CŒURS", "MULTI-CORE") : L("SIMPLE", "SINGLE"),
 		nextStart("Multi-cœurs : le plus fluide. À changer seulement en cas de souci.", "Multi-core: the smoothest. Only change it if something is wrong."), [](int) { opt.multithread = !opt.multithread; });
+	if (update::available())
+		row(L("Chercher les mises à jour", "Check for updates"), onOff(opt.updates),
+			L("À l'ouverture du lanceur, demande à GitHub s'il existe une version plus récente. Rien ne s'installe sans ton accord.",
+			  "When the launcher opens, asks GitHub if there is a newer version. Nothing is installed unless you say so."), [](int) { opt.updates = !opt.updates; });
 }
 static void pageCheats()
 {
@@ -612,9 +617,38 @@ static void smallLink(float& x, float y, const std::string& s, const std::string
 	x -= 10;
 }
 
+// Sticker on the photo when a new version exists, then the download
+static void drawUpdate()
+{
+	const update::Phase p = update::phase();
+	const bool busy = p == update::Phase::Downloading || p == update::Phase::Ready || p == update::Phase::Restarting;
+	if (p != update::Phase::Available && !busy)
+		return;
+	const float x0 = 30, y0 = 78;
+	const std::string title = "VERSION " + update::latest();
+	const std::string line = busy ? std::string(L("TÉLÉCHARGEMENT", "DOWNLOADING")) + " " + std::to_string((int)(update::progress() * 100)) + " %" : L("METTRE À JOUR", "UPDATE NOW");
+	const float w = std::max(textSize(fTitle, 40, title).x, textSize(fPop, 34, line).x) + 70;
+	const bool f = add({x0, y0}, {x0 + w, y0 + 116}, 3, busy
+			? L("Le programme redémarre tout seul à la fin. Tu peux jouer en attendant : ta partie ne sera pas coupée.",
+				"The program restarts by itself at the end. You can play meanwhile: your game won't be interrupted.")
+			: L("Télécharge et installe la nouvelle version, puis redémarre. Ta ROM, ta sauvegarde et tes réglages sont gardés.",
+				"Downloads and installs the new version, then restarts. Your ROM, save and settings are kept."), [](int) { update::install(); });
+	quad({x0 + 10, y0 + 14}, {x0 + w + 8, y0 + 4}, {x0 + w + 2, y0 + 116}, {x0 + 6, y0 + 126}, INK);
+	quad({x0 + 4, y0 + 8}, {x0 + w, y0 - 2}, {x0 + w - 6, y0 + 108}, {x0, y0 + 118}, busy ? WHITE : f ? YELLOW : PINK, 6);
+	if (busy)
+	{
+		const float r = (w - 20) * update::progress();
+		quad({x0 + 10, y0 + 62}, {x0 + 10 + r, y0 + 62 - r * 0.036f}, {x0 + 10 + r, y0 + 108 - r * 0.036f}, {x0 + 8, y0 + 109}, YELLOW);
+	}
+	const ImU32 c = busy || f ? INK : WHITE;
+	text(fTitle, 40, x0 + w / 2, y0 + 8, c, title, 0.5f);
+	text(fPop, 34, x0 + w / 2, y0 + 64, c, line, 0.5f);
+}
+
 void drawLauncher()
 {
 	frame();
+	update::tick(now);
 	beginItems();
 	// colours of the machine: yellow, orange, red
 	const ImU32 cy = rgb(255, 214, 40), co = rgb(246, 128, 32), cr = rgb(206, 40, 28);
@@ -666,6 +700,13 @@ void drawLauncher()
 			if (!p.empty())
 				dropFile(p);
 		});
+	}
+	if (update::available())
+	{
+		const std::string s = "VERSION " + update::current();
+		float lx = 242 + textSize(fPop, 24, s).x + 30;
+		smallLink(lx, 822, s, L("Cherche maintenant une nouvelle version sur GitHub.", "Looks for a new version on GitHub now."), [](int) { update::check(true); });
+		drawUpdate();
 	}
 	balloon(800, 794, 1572, 880, 706, 808);
 	if (!input::capturing() && pressed(ImGuiKey_Escape, false))

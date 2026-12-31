@@ -51,7 +51,7 @@ const char *const sectionNames[SECTIONS + 2][2] {
 
 // ---------------------------------------------------------------- settings
 #define FIELDS(X) X(language) X(resolution) X(format) X(textures) X(aniso) X(window) X(vsync) X(showFps) X(renderer) X(perPixel) \
-	X(volume) X(version) X(difficulty) X(skipTutorial) X(steering) X(rewind) X(rewindMemory) X(fastSpeed) X(multithread) \
+	X(volume) X(version) X(difficulty) X(skipTutorial) X(steering) X(rewind) X(rewindMemory) X(fastSpeed) X(multithread) X(updates) \
 	X(cheatPolice) X(cheatPoints) X(startSection)
 
 void Settings::load()

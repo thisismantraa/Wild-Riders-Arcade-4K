@@ -29,7 +29,14 @@ Your `wldrider.zip` must hold these 11 files. The launcher checks them, whatever
 | mpr-23614.ic4 | `e5b8c5e5` | mpr-23620.ic10 | `67aa15a9` |
 | mpr-23615.ic5 | `95c35866` | | |
 
+## Updates
+Since version 1.2, the launcher tells you when a new version is out: choose **Update now**. It downloads the latest release
+from this page, checks it, replaces the program and restarts. Your ROM, save and settings are not touched.
+To update from 1.0 or 1.1, replace the `.exe` once by hand and keep the `data` folder and `wildriders.cfg`.
+The check can be turned off in **Game & Sound > Check for updates**; it only contacts GitHub.
+
 ## Features
+- Updates from the launcher, without losing anything
 - 3D drawn at the real size of your screen, up to 4K: nothing is stretched
 - Game textures redrawn 2, 4 or 6 times finer
 - 4:3, 16:9 and ultra-wide, with more scenery on both sides
