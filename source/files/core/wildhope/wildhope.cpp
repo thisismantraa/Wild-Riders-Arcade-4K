@@ -114,8 +114,17 @@ void Settings::apply(bool live) const
 
 bool rendererFailed()
 {
-	if (opt.perPixel)
-		opt.perPixel = 0;
+	if (opt.renderer == 1)
+	{
+#ifdef _WIN32
+		opt.renderer = 0;	// Vulkan -> DirectX 11
+#else
+		opt.renderer = 2;
+#endif
+		opt.perPixel = false;
+	}
+	else if (opt.perPixel)
+		opt.perPixel = false;
 	else if (opt.renderer != 2)
 		opt.renderer = 2;
 	else
@@ -123,7 +132,19 @@ bool rendererFailed()
 	WARN_LOG(COMMON, "Wild Riders Arcade 4K: nothing is drawn, changing the graphics engine: %d", opt.renderer);
 	opt.save();
 	opt.apply(true);
+	notify(tr("Souci graphique : passage en ", "Graphics problem: changed to ") + std::string(opt.renderer == 0 ? "DirectX 11" : "OpenGL"), 6000);
 	return true;
+}
+
+void displayChanged()
+{
+#ifdef WH_TEST
+	if (getenv("WH_PORT") != nullptr)
+		return;
+#endif
+	// "Screen" follows the window. A minimized window has no size
+	if (opt.resolution == 0 && settings.display.height >= 200)
+		config::RenderResolution = std::clamp(settings.display.height, 480, 4320);
 }
 
 // ---------------------------------------------------------------- the game file
@@ -140,13 +161,12 @@ static const u32 romCrcs[] { 0x8acafa5b, 0x943bc32a, 0xf71d87e5, 0x689e783e, 0xe
 
 static std::string checkRom(const std::string& path)
 {
-	const bool fr = opt.language == 0;
 	std::unique_ptr<Archive> zip;
 	try {
 		zip.reset(OpenArchive(path));
 	} catch (...) { }
 	if (zip == nullptr)
-		return fr ? "Ce fichier n'est pas une archive .zip ou .7z lisible." : "This file is not a readable .zip or .7z archive.";
+		return tr("Ce fichier n'est pas une archive .zip ou .7z lisible.", "This file is not a readable .zip or .7z archive.");
 	int found = 0;
 	for (u32 crc : romCrcs)
 	{
@@ -154,10 +174,10 @@ static std::string checkRom(const std::string& path)
 		found += f != nullptr;
 	}
 	if (found == 0)
-		return fr ? "Ce n'est pas Wild Riders : il faut l'archive wldrider.zip." : "This is not Wild Riders: the wldrider.zip archive is needed.";
+		return tr("Ce n'est pas Wild Riders : il faut l'archive wldrider.zip.", "This is not Wild Riders: the wldrider.zip archive is needed.");
 	if (found < (int)std::size(romCrcs))
-		return (fr ? "Archive incomplète : " : "Incomplete archive: ") + std::to_string(found) + "/" + std::to_string(std::size(romCrcs))
-			+ (fr ? " fichiers reconnus." : " files recognized.");
+		return std::string(tr("Archive incomplète : ", "Incomplete archive: ")) + std::to_string(found) + "/" + std::to_string(std::size(romCrcs))
+			+ tr(" fichiers reconnus.", " files recognized.");
 	return {};
 }
 bool romReady()
@@ -184,7 +204,7 @@ std::string importRom(const std::string& path)
 		if (!in || !out)
 		{
 			nowide::remove((dest + ".tmp").c_str());
-			return opt.language == 0 ? "Copie impossible : disque plein ou dossier protégé ?" : "Copy failed: disk full or protected folder?";
+			return tr("Copie impossible : disque plein ou dossier protégé ?", "Copy failed: disk full or protected folder?");
 		}
 		nowide::remove(dest.c_str());
 		nowide::rename((dest + ".tmp").c_str(), dest.c_str());
@@ -202,7 +222,8 @@ std::string browseRom()
 	ofn.lpstrFilter = L"Wild Riders (wldrider.zip)\0*.zip;*.7z\0";
 	ofn.lpstrFile = file;
 	ofn.nMaxFile = (DWORD)std::size(file);
-	ofn.lpstrTitle = opt.language == 0 ? L"Choisis ton fichier wldrider.zip" : L"Choose your wldrider.zip file";
+	const std::wstring title = nowide::widen(tr("Choisis ton fichier wldrider.zip", "Choose your wldrider.zip file"));
+	ofn.lpstrTitle = title.c_str();
 	ofn.Flags = OFN_FILEMUSTEXIST | OFN_NOCHANGEDIR | OFN_HIDEREADONLY | OFN_EXPLORER;
 	if (GetOpenFileNameW(&ofn))
 		return nowide::narrow(file);
@@ -257,6 +278,7 @@ void onVblank()
 		if (nextFrame > now)
 			std::this_thread::sleep_until(nextFrame);
 	}
+	pace::frame();
 	if (!gameLoaded || rewind::rewinding())
 		return;
 	const u32 mode = rd(MODE);
@@ -302,7 +324,11 @@ static void eventCallback(Event event, void *)
 {
 	switch (event)
 	{
+	case Event::Resume:
+		pace::start();
+		break;
 	case Event::Start:
+		pace::start();
 		gameLoaded = true;
 		lastPoints = 0;
 		rewind::start(rewind::enabled);
@@ -329,14 +355,13 @@ void init()
 	if (getenv("WH_PORT") == nullptr)
 #endif
 	{
-		static const int sizes[][2] { { 1280, 720 }, { 1280, 720 }, { 1920, 1080 }, { 2560, 1440 } };
-		const int m = std::clamp(opt.window, 0, 3);
-		config::saveBool("window", "fullscreen", m == 0);
-		config::saveInt("window", "width", sizes[m][0]);
-		config::saveInt("window", "height", sizes[m][1]);
+		// the size is set with the window, once the monitor is known
+		config::saveBool("window", "fullscreen", opt.window == 0);
+		config::saveBool("window", "maximized", false);
 		config::Settings::instance().save();
 	}
 	EventManager::listen(Event::Start, eventCallback);
+	EventManager::listen(Event::Resume, eventCallback);
 	EventManager::listen(Event::LoadState, eventCallback);
 	EventManager::listen(Event::Terminate, eventCallback);
 }

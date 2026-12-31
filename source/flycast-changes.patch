@@ -1,5 +1,5 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index 0115233..420a5ea 100644
+index 01152335f..76d9c83e1 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
 @@ -76,6 +76,7 @@ if(NOT APPLE AND (NOT UNIX OR CMAKE_SYSTEM_NAME MATCHES "DragonFly|FreeBSD|OpenB
@@ -42,7 +42,7 @@ index 0115233..420a5ea 100644
  target_sources(${PROJECT_NAME} PRIVATE
  		core/build.h
  		core/chd.h
-@@ -1099,6 +1107,16 @@ target_sources(${PROJECT_NAME} PRIVATE
+@@ -1099,6 +1107,18 @@ target_sources(${PROJECT_NAME} PRIVATE
  		core/cheats.h
  		core/emulator.h
  		core/nullDC.cpp
@@ -56,10 +56,12 @@ index 0115233..420a5ea 100644
 +		core/wildhope/wh_input.cpp
 +		core/wildhope/wh_config.h
 +		core/wildhope/wh_ui.cpp
++        core/wildhope/wh_lang.cpp
++        core/wildhope/wh_pace.cpp
  		core/serialize.cpp
  		core/serialize.h
  		core/stbi.h
-@@ -1492,7 +1510,7 @@ if(NOT LIBRETRO)
+@@ -1492,7 +1512,7 @@ if(NOT LIBRETRO)
  			endif()
  			set_target_properties(${PROJECT_NAME} PROPERTIES RESOURCE "${ResourceFiles}")
  		else()
@@ -69,7 +71,7 @@ index 0115233..420a5ea 100644
  				target_include_directories(${PROJECT_NAME} PRIVATE core/deps/Spout/SPOUTSDK/SpoutDirectX/SpoutDX)
  				SET(SPOUT_BUILD_CMT OFF CACHE BOOL "For Visual Studio - build /MT to link runtime libraries" FORCE)
 diff --git a/core/audio/audiobackend_null.cpp b/core/audio/audiobackend_null.cpp
-index a0329dc..f3a3888 100644
+index a0329dc25..f3a3888b0 100644
 --- a/core/audio/audiobackend_null.cpp
 +++ b/core/audio/audiobackend_null.cpp
 @@ -19,6 +19,9 @@ public:
@@ -82,8 +84,239 @@ index a0329dc..f3a3888 100644
  		if (wait && last_time.time_since_epoch() != the_clock::duration::zero())
  		{
  			auto fduration = std::chrono::nanoseconds(1'000'000'000LL * samples / 44100);
+diff --git a/core/audio/audiobackend_sdl2.cpp b/core/audio/audiobackend_sdl2.cpp
+index 7396f59e7..03e9d4ce8 100644
+--- a/core/audio/audiobackend_sdl2.cpp
++++ b/core/audio/audiobackend_sdl2.cpp
+@@ -4,64 +4,86 @@
+ #include "audiostream.h"
+ #include "cfg/option.h"
+ #include "stdclass.h"
++#include "wildhope/wildhope.h"
+ 
+ #include <algorithm>
+ #include <atomic>
++#include <cstring>
+ #include <mutex>
++#include <vector>
+ 
+ class SDLAudioBackend : AudioBackend
+ {
++	struct Frame { s16 l; s16 r; };
++	// The sound is read slightly faster or slower to keep this many frames ahead: 60 ms
++	static constexpr int TARGET = 2646;
++
+ 	SDL_AudioDeviceID audiodev {};
+-	bool needs_resampling = false;
+ 	cResetEvent read_wait;
+ 	std::mutex stream_mutex;
+-	uint32_t *sample_buffer;
+-	unsigned sample_buffer_size = 0;
+-	unsigned sample_count = 0;
+-	SDL_AudioCVT audioCvt;
++	std::vector<Frame> buffer;
++	size_t capacity = 0;
++	double position = 0;		// where to read next in the buffer
++	double average = TARGET;	// frames ahead, smoothed
++	bool filling = true;
+ 
+ 	SDL_AudioDeviceID recorddev {};
+ 	u8 recordbuf[480 * 4];
+ 	std::atomic<size_t> rec_read;
+ 	std::atomic<size_t> rec_write;
+ 
+-	static void audioCallback(void* userdata, Uint8* stream, int len)
++	static float curve(float a, float b, float c, float d, float t)
+ 	{
+-		SDLAudioBackend *backend = (SDLAudioBackend *)userdata;
++		const float c1 = 0.5f * (c - a);
++		const float c2 = a - 2.5f * b + 2.f * c - 0.5f * d;
++		const float c3 = 0.5f * (d - a) + 1.5f * (b - c);
++		return ((c3 * t + c2) * t + c1) * t + b;
++	}
+ 
+-		backend->stream_mutex.lock();
+-		// Wait until there's enough samples to feed the kraken
+-		unsigned oslen = len / sizeof(uint32_t);
+-		unsigned islen = backend->needs_resampling ? std::ceil(oslen / backend->audioCvt.len_ratio) : oslen;
++	static void audioCallback(void* userdata, Uint8* stream, int len)
++	{
++		SDLAudioBackend *self = (SDLAudioBackend *)userdata;
++		self->fill((Frame *)stream, len / (int)sizeof(Frame));
++		self->read_wait.Set();
++	}
+ 
+-		if (backend->sample_count < islen)
++	void fill(Frame *out, int count)
++	{
++		std::lock_guard<std::mutex> _(stream_mutex);
++		const double ahead = (double)buffer.size() - position;
++		if (filling && ahead >= TARGET) {
++			filling = false;
++			average = TARGET;
++		}
++		if (ahead < TARGET * 0.6)
++			wildhope::pace::soundLow(true);
++		else if (ahead >= TARGET * 0.95)
++			wildhope::pace::soundLow(false);
++		double step = 1.;
++		if (wildhope::pace::on())
+ 		{
+-			// No data, just output a bit of silence for the underrun
+-			memset(stream, 0, len);
+-			backend->stream_mutex.unlock();
+-			backend->read_wait.Set();
+-			return;
++			average += (ahead - average) * 0.02;
++			step = 1. + std::clamp((average - TARGET) / TARGET, -1., 1.) * 0.012;
+ 		}
+-
+-		if (!backend->needs_resampling) {
+-			// Just copy bytes for this case.
+-			memcpy(stream, &backend->sample_buffer[0], len);
++		if (filling || ahead < count * step + 4)
++		{
++			// Not enough: a short silence, then start again with some advance
++			filling = true;
++			memset(out, 0, count * sizeof(Frame));
++			return;
+ 		}
+-		else
++		const auto clip = [](float v) { return (s16)std::clamp(v, -32768.f, 32767.f); };
++		for (int i = 0; i < count; i++, position += step)
+ 		{
+-			SDL_AudioCVT& cvt = backend->audioCvt;
+-			cvt.len = islen * sizeof(uint32_t);
+-			memcpy(cvt.buf, &backend->sample_buffer[0], cvt.len);
+-			SDL_ConvertAudio(&cvt);
+-			memcpy(stream, cvt.buf, cvt.len_cvt);
++			const size_t n = (size_t)position;
++			const float t = (float)(position - n);
++			const Frame *f = &buffer[n];
++			out[i].l = clip(curve(f[0].l, f[1].l, f[2].l, f[3].l, t));
++			out[i].r = clip(curve(f[0].r, f[1].r, f[2].r, f[3].r, t));
+ 		}
+-
+-		// Move samples in the buffer and consume them
+-		memmove(&backend->sample_buffer[0], &backend->sample_buffer[islen], (backend->sample_count - islen) * sizeof(uint32_t));
+-		backend->sample_count -= islen;
+-
+-		backend->stream_mutex.unlock();
+-		backend->read_wait.Set();
++		const size_t used = (size_t)position;
++		buffer.erase(buffer.begin(), buffer.begin() + used);
++		position -= used;
+ 	}
+ 
+ public:
+@@ -77,48 +99,24 @@ public:
+ 				return false;
+ 			}
+ 		}
+-	
+-		sample_buffer_size = std::max<u32>(SAMPLE_COUNT * 2, config::AudioBufferSize);
+-		sample_buffer = new uint32_t[sample_buffer_size]();
+-		sample_count = 0;
++		capacity = std::max<u32>(SAMPLE_COUNT * 2, config::AudioBufferSize);
++		buffer.clear();
++		buffer.reserve(TARGET * 6);
++		position = 0;
++		filling = true;
+ 
+-		// Support 44.1KHz (native) but also upsampling to 48KHz
++		// SDL converts to the rate of the sound card if needed
+ 		SDL_AudioSpec wav_spec, out_spec;
+ 		memset(&wav_spec, 0, sizeof(wav_spec));
+ 		wav_spec.freq = 44100;
+ 		wav_spec.format = AUDIO_S16;
+ 		wav_spec.channels = 2;
+-		wav_spec.samples = SAMPLE_COUNT * 2;  // Must be power of two
++		wav_spec.samples = SAMPLE_COUNT;	// Must be power of two
+ 		wav_spec.callback = audioCallback;
+ 		wav_spec.userdata = this;
+-		needs_resampling = false;
+-
+-		// Try 44.1KHz which should be faster since it's native.
+ 		audiodev = SDL_OpenAudioDevice(NULL, 0, &wav_spec, &out_spec, 0);
+ 		if (audiodev == 0)
+-		{
+-			INFO_LOG(AUDIO, "SDL2: SDL_OpenAudioDevice failed: %s", SDL_GetError());
+-			needs_resampling = true;
+-			wav_spec.freq = 48000;
+-			audiodev = SDL_OpenAudioDevice(NULL, 0, &wav_spec, &out_spec, 0);
+-			if (audiodev == 0)
+-				ERROR_LOG(AUDIO, "SDL2: SDL_OpenAudioDevice failed: %s", SDL_GetError());
+-			else
+-			{
+-				INFO_LOG(AUDIO, "SDL2: Using resampling to 48 KHz");
+-				int ret = SDL_BuildAudioCVT(&audioCvt, AUDIO_S16, 2, 44100, AUDIO_S16, 2, 48000);
+-				if (ret != 1 || audioCvt.needed == 0)
+-				{
+-					ERROR_LOG(AUDIO, "SDL2: can't build audio converter: %s", SDL_GetError());
+-					SDL_CloseAudioDevice(audiodev);
+-					audiodev = 0;
+-				}
+-				else
+-				{
+-					audioCvt.buf = new u8[SAMPLE_COUNT * 2 * sizeof(uint32_t) * audioCvt.len_mult];
+-				}
+-			}
+-		}
++			ERROR_LOG(AUDIO, "SDL2: SDL_OpenAudioDevice failed: %s", SDL_GetError());
+ 
+ 		return audiodev != 0;
+ 	}
+@@ -129,22 +127,18 @@ public:
+ 		if (SDL_GetAudioDeviceStatus(audiodev) != SDL_AUDIO_PLAYING)
+ 			SDL_PauseAudioDevice(audiodev, 0);
+ 
+-		// If wait, then wait for the buffer to be smaller than a certain size.
+-		stream_mutex.lock();
+-		if (wait) {
+-			while (sample_count + samples > sample_buffer_size) {
+-				stream_mutex.unlock();
++		const bool paced = wildhope::pace::on();
++		std::unique_lock<std::mutex> lock(stream_mutex);
++		if (wait && !paced && !settings.input.fastForwardMode)
++			// The sound sets the speed
++			while (buffer.size() + samples > std::max<size_t>(capacity, TARGET + SAMPLE_COUNT)) {
++				lock.unlock();
+ 				read_wait.Wait();
+-				stream_mutex.lock();
++				lock.lock();
+ 			}
+-		}
+-
+-		// Copy as many samples as possible, drop any remaining (this should not happen usually)
+-		unsigned free_samples = sample_buffer_size - sample_count;
+-		unsigned tocopy = samples < free_samples ? samples : free_samples;
+-		memcpy(&sample_buffer[sample_count], frame, tocopy * sizeof(uint32_t));
+-		sample_count += tocopy;
+-		stream_mutex.unlock();
++		else if (buffer.size() + samples > TARGET * 5)
++			return 1;	// far too much ahead
++		buffer.insert(buffer.end(), (const Frame *)frame, (const Frame *)frame + samples);
+ 
+ 		return 1;
+ 	}
+@@ -159,13 +153,8 @@ public:
+ 			SDL_CloseAudioDevice(audiodev);
+ 			audiodev = SDL_AudioDeviceID();
+ 		}
+-		delete [] sample_buffer;
+-		sample_buffer = nullptr;
+-		if (needs_resampling)
+-		{
+-			delete [] audioCvt.buf;
+-			audioCvt.buf = nullptr;
+-		}
++		buffer.clear();
++		wildhope::pace::soundLow(false);
+ 	}
+ 
+ 	static void recordCallback(void *userdata, u8 *stream, int len)
 diff --git a/core/audio/audiostream.cpp b/core/audio/audiostream.cpp
-index 3799393..3fada0a 100644
+index 379939345..3fada0a7e 100644
 --- a/core/audio/audiostream.cpp
 +++ b/core/audio/audiostream.cpp
 @@ -1,4 +1,5 @@
@@ -108,7 +341,7 @@ index 3799393..3fada0a 100644
  	if (++writePtr == SAMPLE_COUNT)
  	{
 diff --git a/core/cfg/cfg.cpp b/core/cfg/cfg.cpp
-index 5577582..7d08df8 100644
+index 55775828d..7d08df8a7 100644
 --- a/core/cfg/cfg.cpp
 +++ b/core/cfg/cfg.cpp
 @@ -33,7 +33,7 @@ bool open()
@@ -121,7 +354,7 @@ index 5577582..7d08df8 100644
  	cfgPath = get_writable_config_path(filename);
  
 diff --git a/core/emulator.cpp b/core/emulator.cpp
-index 67344ad..6f5e102 100644
+index 67344ad13..6f5e102f8 100644
 --- a/core/emulator.cpp
 +++ b/core/emulator.cpp
 @@ -17,6 +17,8 @@
@@ -188,7 +421,7 @@ index 67344ad..6f5e102 100644
  	if (!config::VblankPacing && sh4_sched_now64() - startTime <= 50_sh4ms)
  		return;
 diff --git a/core/hw/mem/mem_watch.h b/core/hw/mem/mem_watch.h
-index c1ae7ff..38c0abf 100644
+index c1ae7ff1a..38c0abffd 100644
 --- a/core/hw/mem/mem_watch.h
 +++ b/core/hw/mem/mem_watch.h
 @@ -25,6 +25,7 @@
@@ -224,7 +457,7 @@ index c1ae7ff..38c0abf 100644
  	vramWatcher.protect();
  	ramWatcher.protect();
 diff --git a/core/hw/naomi/naomi_cart.cpp b/core/hw/naomi/naomi_cart.cpp
-index 85fda83..bd554fe 100644
+index 85fda8330..bd554feca 100644
 --- a/core/hw/naomi/naomi_cart.cpp
 +++ b/core/hw/naomi/naomi_cart.cpp
 @@ -200,6 +200,14 @@ void naomi_cart_LoadBios(const char *filename)
@@ -243,7 +476,7 @@ index 85fda83..bd554fe 100644
  			if (game->bios != nullptr || !bios_loaded)
  				throw NaomiCartException(strprintf(T("Error: cannot load BIOS %s"), game->bios != nullptr ? game->bios : "naomi.zip"));
 diff --git a/core/hw/pvr/Renderer_if.cpp b/core/hw/pvr/Renderer_if.cpp
-index 09e5e24..bdf1ef3 100644
+index 09e5e24de..483c6d62b 100644
 --- a/core/hw/pvr/Renderer_if.cpp
 +++ b/core/hw/pvr/Renderer_if.cpp
 @@ -1,4 +1,5 @@
@@ -252,30 +485,75 @@ index 09e5e24..bdf1ef3 100644
  #include "spg.h"
  #include "rend/texconv.h"
  #include "rend/transform_matrix.h"
-@@ -38,6 +39,8 @@ static bool pend_rend;
+@@ -13,6 +14,7 @@
+ #include "network/ggpo.h"
+ 
+ #include <mutex>
++#include <chrono>
+ #include <deque>
+ 
+ #ifdef LIBRETRO
+@@ -38,6 +40,14 @@ static bool pend_rend;
  static bool rendererEnabled = true;
  
  static bool presented;
++static unsigned executedPresents;
++unsigned rend_take_presents() {
++	const unsigned n = executedPresents;
++	executedPresents = 0;
++	return n;
++}
 +static int failedPresents;
 +static bool rendererGivesUp;
  static bool vblankSeen;
  static u32 fbAddrHistory[2] { 1, 1 };
  
-@@ -235,6 +238,9 @@ private:
+@@ -211,6 +221,8 @@ private:
+ 		taContext->rend.framebufferWidth = width;
+ 		taContext->rend.framebufferHeight = height;
+ 		bool renderToScreen = !taContext->rend.isRTT && !config::EmulateFramebuffer;
++		if (!taContext->rend.isRTT)
++			executedPresents++;
+ #ifdef LIBRETRO
+ 		if (renderToScreen)
+ 			retro_resize_renderer(taContext->rend.framebufferWidth, taContext->rend.framebufferHeight,
+@@ -219,7 +231,15 @@ private:
+ 		{
+ 			FC_PROFILE_SCOPE_NAMED("Renderer::Process");
+ 			try {
++#ifdef WH_TEST
++				static double sum; static int cnt;
++				const auto c0 = std::chrono::steady_clock::now();
++				renderer->Process(taContext);
++				sum += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - c0).count();
++				if (++cnt == 100) { if (getenv("WH_STATS")) printf("PROCESS %.1f\n", sum / 100); cnt = 0; sum = 0; }
++#else
+ 				renderer->Process(taContext);
++#endif
+ 			} catch (...) {
+ 				renderEnd.Set();
+ 				rend_allow_rollback();
+@@ -235,6 +255,9 @@ private:
  		{
  			FC_PROFILE_SCOPE_NAMED("Renderer::Render");
  			try {
 +#ifdef WH_TEST
-+				if (!renderToScreen || !wildhope::testSkip())
++				if (!renderToScreen || !(wildhope::testSkip() || getenv("WH_NODRAW")))
 +#endif
  				renderer->Render();
  			} catch (...) {
  				if (!renderToScreen)
-@@ -269,8 +275,18 @@ private:
+@@ -269,8 +292,24 @@ private:
  	{
  		FC_PROFILE_SCOPE;
  
 -		if (renderer->Present())
++#ifdef WH_TEST
++		if (getenv("WH_NODRAW")) {
++			presented = true;
++			return;
++		}
++#endif
 +		if (!renderer->Present())
 +		{
 +			// Wild Hope: the graphics API started but never draws anything
@@ -291,7 +569,7 @@ index 09e5e24..bdf1ef3 100644
  			presented = true;
  			if (!config::ThreadedRendering && !config::VblankPacing && !ggpo::active())
  				emu.getSh4Executor()->Stop();
-@@ -304,8 +320,11 @@ bool rend_single_frame(const bool& enabled)
+@@ -304,8 +343,11 @@ bool rend_single_frame(const bool& enabled)
  		return presented;
  	}
  	while (enabled && !presented)
@@ -304,7 +582,7 @@ index 09e5e24..bdf1ef3 100644
  	return true;
  }
  
-@@ -475,6 +494,8 @@ static void rend_create_renderer()
+@@ -475,6 +517,8 @@ static void rend_create_renderer()
  bool rend_init_renderer()
  {
  	rendererEnabled = true;
@@ -313,7 +591,7 @@ index 09e5e24..bdf1ef3 100644
  	if (renderer == nullptr)
  		rend_create_renderer();
  	bool success = renderer != nullptr && renderer->Init();
-@@ -554,6 +575,14 @@ void rend_start_render()
+@@ -554,6 +598,14 @@ void rend_start_render()
  	if (ctx == nullptr)
  		return;
  
@@ -328,8 +606,29 @@ index 09e5e24..bdf1ef3 100644
  	FillBGP(ctx);
  
  	ctx->rend.isRTT = (FB_W_SOF1 & 0x1000000) != 0;
+@@ -595,6 +647,8 @@ void rend_start_render()
+ 	{
+ 		palette_update();
+ 		pend_rend = true;
++		if (!ctx->rend.isRTT)
++			wildhope::pace::presentQueued();
+ 		pvrQueue.enqueue(PvrMessageQueue::Render);
+ 		if (!config::DelayFrameSwapping && !ctx->rend.isRTT && !config::EmulateFramebuffer)
+ 			pvrQueue.enqueue(PvrMessageQueue::Present);
+diff --git a/core/hw/pvr/Renderer_if.h b/core/hw/pvr/Renderer_if.h
+index 5fdb5dedc..70b725087 100644
+--- a/core/hw/pvr/Renderer_if.h
++++ b/core/hw/pvr/Renderer_if.h
+@@ -12,6 +12,7 @@ void rend_vblank();
+ void rend_start_render();
+ int rend_end_render(int tag, int cycles, int jitter, void *arg);
+ void rend_cancel_emu_wait();
++unsigned rend_take_presents();	// pictures displayed since the last call
+ bool rend_single_frame(const bool& enabled);
+ void rend_swap_frame(u32 fb_r_sof1);
+ void rend_set_fb_write_addr(u32 fb_w_sof1);
 diff --git a/core/hw/pvr/ta_ctx.cpp b/core/hw/pvr/ta_ctx.cpp
-index 379dc38..f9ac4cc 100644
+index 379dc382d..f9ac4cc6d 100644
 --- a/core/hw/pvr/ta_ctx.cpp
 +++ b/core/hw/pvr/ta_ctx.cpp
 @@ -14,7 +14,7 @@ static int RenderCount;
@@ -359,7 +658,7 @@ index 379dc38..f9ac4cc 100644
  	{
  		u32 render_pass_count;
 diff --git a/core/hw/pvr/ta_ctx.h b/core/hw/pvr/ta_ctx.h
-index ec69495..6dbb06d 100644
+index ec69495cc..6dbb06dca 100644
 --- a/core/hw/pvr/ta_ctx.h
 +++ b/core/hw/pvr/ta_ctx.h
 @@ -316,6 +316,7 @@ struct TA_context
@@ -387,7 +686,7 @@ index ec69495..6dbb06d 100644
  TA_context *tactx_Alloc();
  
 diff --git a/core/hw/pvr/ta_vtx.cpp b/core/hw/pvr/ta_vtx.cpp
-index 22fca39..6069ae7 100644
+index 22fca3953..6069ae7cb 100644
 --- a/core/hw/pvr/ta_vtx.cpp
 +++ b/core/hw/pvr/ta_vtx.cpp
 @@ -1166,8 +1166,95 @@ private:
@@ -487,7 +786,7 @@ index 22fca39..6069ae7 100644
  			|| config::RendererType == RenderType::DirectX11_OIT
  			|| config::RendererType == RenderType::Vulkan_OIT;
 diff --git a/core/hw/sh4/dyna/blockmanager.cpp b/core/hw/sh4/dyna/blockmanager.cpp
-index e9817f7..e6addf8 100644
+index e9817f750..e6addf8c7 100644
 --- a/core/hw/sh4/dyna/blockmanager.cpp
 +++ b/core/hw/sh4/dyna/blockmanager.cpp
 @@ -3,6 +3,7 @@
@@ -513,7 +812,7 @@ index e9817f7..e6addf8 100644
  	{
  		if (unprotected_pages[(addr & RAM_MASK) / PAGE_SIZE])
 diff --git a/core/hw/sh4/sh4_interrupts.cpp b/core/hw/sh4/sh4_interrupts.cpp
-index 49a3be4..9676dbc 100644
+index 49a3be455..9676dbcff 100644
 --- a/core/hw/sh4/sh4_interrupts.cpp
 +++ b/core/hw/sh4/sh4_interrupts.cpp
 @@ -10,6 +10,7 @@
@@ -540,7 +839,7 @@ index 49a3be4..9676dbc 100644
  
  	Sh4cntx.ssr = Sh4cntx.sr.getFull();
 diff --git a/core/reios/reios.cpp b/core/reios/reios.cpp
-index 0ecde79..aeb9d96 100644
+index 0ecde7993..aeb9d96ef 100644
 --- a/core/reios/reios.cpp
 +++ b/core/reios/reios.cpp
 @@ -19,6 +19,9 @@
@@ -641,8 +940,539 @@ index 0ecde79..aeb9d96 100644
  		ERROR_LOG(REIOS, "Unknown trap vector %08x pc %08x", mapd, pc);
  		return;
  	}
+diff --git a/core/rend/TexCache.cpp b/core/rend/TexCache.cpp
+index 6d45ead3f..82c44de09 100644
+--- a/core/rend/TexCache.cpp
++++ b/core/rend/TexCache.cpp
+@@ -15,6 +15,7 @@
+     along with Flycast.  If not, see <https://www.gnu.org/licenses/>.
+ */
+ #include "TexCache.h"
++#include <chrono>
+ #include "xbrz/xbrz.h"
+ #include "hw/pvr/pvr_mem.h"
+ #include "hw/mem/addrspace.h"
+@@ -226,9 +227,22 @@ void BaseTextureCacheData::PrintTextureName()
+ #endif
+ }
+ 
++// Redrawing textures takes time and a new place brings more than a hundred at once.
++// Spread the work over several frames instead of stopping the game.
++static double upscaleTime;
++static u32 upscaleFrame;
++static bool canUpscale()
++{
++	if (upscaleFrame != FrameCount) {
++		upscaleFrame = FrameCount;
++		upscaleTime = 0;
++	}
++	return upscaleTime < 4.0;	// ms
++}
++
+ //true if : dirty or paletted texture and hashes don't match
+ bool BaseTextureCacheData::NeedsUpdate() {
+-	bool rc = dirty != 0;
++	bool rc = dirty != 0 || (pendingUpscale && canUpscale());
+ 	if (tex_type != TextureType::_8)
+ 	{
+ 		if (tcw.PixelFmt == PixelPal4 && palette_hash != pal_hash_16[tcw.PalSelect])
+@@ -440,6 +454,7 @@ bool BaseTextureCacheData::Update()
+ 	//texture state tracking stuff
+ 	Updates++;
+ 	dirty = 0;
++	pendingUpscale = false;
+ 	gpuPalette = false;
+ 	tex_type = tex->type;
+ 
+@@ -596,8 +611,11 @@ bool BaseTextureCacheData::Update()
+ 			texconv32(&pb32, (u8*)&vram[mmStartAddress], stride, heightLimit);
+ 
+ 			// xBRZ scaling
+-			if (textureUpscaling)
++			if (textureUpscaling && !canUpscale())
++				pendingUpscale = true;
++			else if (textureUpscaling)
+ 			{
++				const auto upscaleStart = std::chrono::steady_clock::now();
+ 				// xBRZ only supports scale factors 2 to 6. Out of range, scale() returns
+ 				// without writing the destination buffer.
+ 				const int factor = std::clamp((int)config::TextureUpscale, 2, 6);
+@@ -607,10 +625,18 @@ bool BaseTextureCacheData::Update()
+ 				if (tcw.PixelFmt == Pixel1555 || tcw.PixelFmt == Pixel4444)
+ 					// Alpha channel formats. Palettes with alpha are already handled
+ 					has_alpha = true;
++#ifdef WH_TEST
++				const auto t0 = std::chrono::steady_clock::now();
++#endif
+ 				UpscalexBRZ(factor, pb32.data(), tmp_buf.data(), width, height, has_alpha);
++#ifdef WH_TEST
++				if (getenv("WH_STATS"))
++					printf("XBRZ %d %dx%d %.2f ms frame %d\n", factor, width, height, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(), FrameCount);
++#endif
+ 				pb32.steal_data(tmp_buf);
+ 				upscaled_w *= factor;
+ 				upscaled_h *= factor;
++				upscaleTime += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - upscaleStart).count();
+ 			}
+ 		}
+ 		temp_tex_buffer = pb32.data();
+diff --git a/core/rend/TexCache.h b/core/rend/TexCache.h
+index 65f5ed9d1..ff43d0f02 100644
+--- a/core/rend/TexCache.h
++++ b/core/rend/TexCache.h
+@@ -88,6 +88,7 @@ public:
+ 	u32 startAddress;	// texture data start address in vram
+ 
+ 	u32 dirty;			// frame number at which texture was overwritten
++	bool pendingUpscale = false;	// shown as is for now, to be redrawn finer in one of the next frames
+ 	vram_block* lock_block;
+ 
+ 	u32 mmStartAddress; // pixel data start address of max level mipmap
+@@ -238,7 +239,9 @@ public:
+ 		for (tsp.TexU = 0; tsp.TexU <= 7 && (8u << tsp.TexU) < width; tsp.TexU++);
+ 		for (tsp.TexV = 0; tsp.TexV <= 7 && (8u << tsp.TexV) < height; tsp.TexV++);
+ 
+-		return getTextureCacheData(tsp, tcw, 0);
++		Texture *texture = getTextureCacheData(tsp, tcw, 0);
++		texture->pendingUpscale = false;
++		return texture;
+ 	}
+ 
+ 	void CollectCleanup()
+diff --git a/core/rend/vulkan/commandpool.cpp b/core/rend/vulkan/commandpool.cpp
+index 5e34110d5..f5c1e8218 100644
+--- a/core/rend/vulkan/commandpool.cpp
++++ b/core/rend/vulkan/commandpool.cpp
+@@ -19,6 +19,9 @@
+ #include "commandpool.h"
+ #include "vulkan_context.h"
+ 
++// A healthy card needs a few ms. Never wait forever for one that is stuck
++static constexpr u64 vkTimeout = 6000000000ull;
++
+ void CommandPool::Init(size_t chainSize)
+ {
+ 	this->chainSize = chainSize;
+@@ -47,11 +50,16 @@ void CommandPool::Term()
+ 	if (!fences.empty())
+ 	{
+ 		std::vector<vk::Fence> allFences = vk::uniqueToRaw(fences);
+-		vk::Result res = device.waitForFences(allFences, true, UINT64_MAX);
+-		if (res != vk::Result::eSuccess)
+-			WARN_LOG(RENDERER, "CommandPool::Term: waitForFences failed %d", (int)res);
++		try {
++			vk::Result res = device.waitForFences(allFences, true, vkTimeout);
++			if (res != vk::Result::eSuccess)
++				WARN_LOG(RENDERER, "CommandPool::Term: waitForFences failed %d", (int)res);
++		} catch (const vk::SystemError& e) {
++			WARN_LOG(RENDERER, "CommandPool::Term: %s", e.what());
++		}
+ 	}
+ 	inFlightObjects.clear();
++	lateObjects.clear();
+ 	freeBuffers.clear();
+ 	inFlightBuffers.clear();
+ 	fences.clear();
+@@ -64,15 +72,18 @@ void CommandPool::BeginFrame()
+ 		return;
+ 	frameStarted = true;
+ 	index = (index + 1) % chainSize;
+-	vk::Result res = device.waitForFences(fences[index].get(), true, UINT64_MAX);
++	vk::Result res = device.waitForFences(fences[index].get(), true, vkTimeout);
+ 	if (res != vk::Result::eSuccess)
+-		WARN_LOG(RENDERER, "CommandPool::BeginFrame: waitForFences failed %d", (int)res);
++		throw vk::DeviceLostError("the graphics card does not answer (begin)");
+ 	std::vector<vk::UniqueCommandBuffer>& inFlightBuf = inFlightBuffers[index];
+ 	std::vector<vk::UniqueCommandBuffer>& freeBuf = freeBuffers[index];
+ 	std::move(inFlightBuf.begin(), inFlightBuf.end(), std::back_inserter(freeBuf));
+ 	inFlightBuf.clear();
+ 	device.resetCommandPool(*commandPools[index], vk::CommandPoolResetFlagBits::eReleaseResources);
+ 	inFlightObjects[index].clear();
++	frameNumber++;
++	while (!lateObjects.empty() && lateObjects.front().first + 10 < frameNumber)
++		lateObjects.pop_front();
+ 	lastBuffers.clear();
+ }
+ 
+@@ -120,8 +131,8 @@ vk::CommandBuffer CommandPool::Allocate(bool submitLast)
+ void CommandPool::EndFrameAndWait()
+ {
+ 	EndFrame();
+-	vk::Result res = device.waitForFences(fences[index].get(), true, UINT64_MAX);
++	vk::Result res = device.waitForFences(fences[index].get(), true, vkTimeout);
+ 	if (res != vk::Result::eSuccess)
+-		WARN_LOG(RENDERER, "CommandPool::waitForCommandCompletion: waitForFences failed %d", (int)res);
++		throw vk::DeviceLostError("the graphics card does not answer (end)");
+ 	inFlightObjects[index].clear();
+ }
+diff --git a/core/rend/vulkan/commandpool.h b/core/rend/vulkan/commandpool.h
+index 3f42f662a..dc420a4eb 100644
+--- a/core/rend/vulkan/commandpool.h
++++ b/core/rend/vulkan/commandpool.h
+@@ -23,6 +23,7 @@
+ 
+ #include <vector>
+ #include <memory>
++#include <deque>
+ 
+ class CommandPool : public FlightManager
+ {
+@@ -41,6 +42,9 @@ public:
+ 	void addToFlight(Deletable *object) override {
+ 		inFlightObjects[index].emplace_back(object);
+ 	}
++	void addToFlightLate(Deletable *object) override {
++		lateObjects.emplace_back(frameNumber, object);
++	}
+ 
+ private:
+ 	int index = 0;
+@@ -52,6 +56,9 @@ private:
+ 	// size should be the same as used by client: 2 for renderer (texCommandPool)
+ 	size_t chainSize;
+ 	std::vector<std::vector<std::unique_ptr<Deletable>>> inFlightObjects;
++	// Deleted several frames later: the pools that draw have a longer chain than this one
++	std::deque<std::pair<u64, std::unique_ptr<Deletable>>> lateObjects;
++	u64 frameNumber = 0;
+ 	bool frameStarted = false;
+ 	vk::Device device{};
+ };
+diff --git a/core/rend/vulkan/oit/oit_renderer.cpp b/core/rend/vulkan/oit/oit_renderer.cpp
+index bfd258bf2..bedf7c542 100644
+--- a/core/rend/vulkan/oit/oit_renderer.cpp
++++ b/core/rend/vulkan/oit/oit_renderer.cpp
+@@ -76,7 +76,7 @@ public:
+ 				BaseInit(screenDrawer.GetRenderPass(), 2);
+ 				emulateFramebuffer = config::EmulateFramebuffer;
+ 			}
+-			else if (ctx->rend.isRTT) {
++			else if (ctx->rend.isRTT || resetTextureCache) {
+ 				screenDrawer.EndFrame();
+ 			}
+ 			BaseVulkanRenderer::Process(ctx);
+@@ -141,6 +141,11 @@ protected:
+ 		screenDrawer.Init(&samplerManager, &oitShaderManager, &oitBuffers, viewport);
+ 	}
+ 
++	void clearTextureCache() override {
++		screenDrawer.EndFrame();
++		BaseVulkanRenderer::clearTextureCache();
++	}
++
+ private:
+ 	OITBuffers oitBuffers;
+ 	SamplerManager samplerManager;
+diff --git a/core/rend/vulkan/texture.cpp b/core/rend/vulkan/texture.cpp
+index b506b1b5b..0448494a1 100644
+--- a/core/rend/vulkan/texture.cpp
++++ b/core/rend/vulkan/texture.cpp
+@@ -185,7 +185,12 @@ void Texture::UploadToGPU(int width, int height, const u8 *data, bool mipmapped,
+ 	bool isNew = true;
+ 	if (width != (int)extent.width || height != (int)extent.height
+ 			|| format != this->format || !this->image)
++	{
++		// The previous image may still be read by the graphics card
++		if (this->image)
++			deferDeleteResource(flightManager != nullptr ? flightManager : (FlightManager *)VulkanContext::Instance());
+ 		Init(width, height, format, dataSize, mipmapped, mipmapsIncluded);
++	}
+ 	else
+ 		isNew = false;
+ 	SetImage(dataSize, data, isNew, mipmapped && !mipmapsIncluded);
+@@ -432,7 +437,7 @@ void Texture::deferDeleteResource(FlightManager *manager)
+ 		std::unique_ptr<BufferData> bufferData;
+ 		Allocation allocation;
+ 	};
+-	manager->addToFlight(new ResourceDeleter(this));
++	manager->addToFlightLate(new ResourceDeleter(this));
+ }
+ 
+ void FramebufferAttachment::Init(u32 width, u32 height, vk::Format format, const vk::ImageUsageFlags& usage, const std::string& name)
+diff --git a/core/rend/vulkan/texture.h b/core/rend/vulkan/texture.h
+index 418c0ae46..09b572047 100644
+--- a/core/rend/vulkan/texture.h
++++ b/core/rend/vulkan/texture.h
+@@ -65,6 +65,7 @@ public:
+ 	bool Force32BitTexture(TextureType type) const override { return !VulkanContext::Instance()->IsFormatSupported(type); }
+ 	vk::Extent2D getSize() const { return extent; }
+ 	void deferDeleteResource(FlightManager *manager);
++	void SetFlightManager(FlightManager *manager) { flightManager = manager; }
+ 
+ private:
+ 	void Init(u32 width, u32 height, vk::Format format ,u32 dataSize, bool mipmapped, bool mipmapsIncluded);
+@@ -85,6 +86,7 @@ private:
+ 	vk::UniqueImage image;
+ 	vk::UniqueImageView imageView;
+ 	vk::ImageView readOnlyImageView;
++	FlightManager *flightManager = nullptr;
+ 
+ 	vk::PhysicalDevice physicalDevice;
+ 	vk::Device device;
+diff --git a/core/rend/vulkan/vulkan.h b/core/rend/vulkan/vulkan.h
+index 825e7bc65..402f33e3e 100644
+--- a/core/rend/vulkan/vulkan.h
++++ b/core/rend/vulkan/vulkan.h
+@@ -43,6 +43,8 @@ class FlightManager
+ {
+ public:
+ 	virtual void addToFlight(Deletable *object) = 0;
++	// For what the pictures being drawn may still use, and not only the commands of this manager
++	virtual void addToFlightLate(Deletable *object) { addToFlight(object); }
+ 
+ 	virtual ~FlightManager() = default;
+ };
+diff --git a/core/rend/vulkan/vulkan_context.cpp b/core/rend/vulkan/vulkan_context.cpp
+index b1ea0bb1b..28a53a18a 100644
+--- a/core/rend/vulkan/vulkan_context.cpp
++++ b/core/rend/vulkan/vulkan_context.cpp
+@@ -49,6 +49,9 @@ VULKAN_HPP_DEFAULT_DISPATCH_LOADER_DYNAMIC_STORAGE
+ #include <algorithm>
+ #include <cstring>
+ 
++// A healthy card needs a few ms. Never wait forever for one that is stuck
++static constexpr u64 vkTimeout = 6000000000ull;
++
+ void ReInitOSD();
+ 
+ #ifdef VK_DEBUG
+@@ -690,7 +693,7 @@ void VulkanContext::CreateSwapChain()
+ 		if (!drawFences.empty())
+ 		{
+ 			std::vector<vk::Fence> allFences = vk::uniqueToRaw(drawFences);
+-			vk::Result res = device->waitForFences(allFences, true, UINT64_MAX);
++			vk::Result res = device->waitForFences(allFences, true, vkTimeout);
+ 			if (res != vk::Result::eSuccess)
+ 				WARN_LOG(RENDERER, "VulkanContext::CreateSwapChain: waitForFences failed %d", (int)res);
+ 		}
+@@ -754,34 +757,28 @@ void VulkanContext::CreateSwapChain()
+ 
+ 			// The FIFO present mode is guaranteed by the spec to be supported
+ 			vk::PresentModeKHR swapchainPresentMode = vk::PresentModeKHR::eFifo;
+-			bool mailboxSupported = false;
+-			// Use FIFO on mobile, prefer Mailbox on desktop
+-			for (auto& presentMode : physicalDevice.getSurfacePresentModesKHR(GetSurface()))
++			// Use FIFO if VSync is enabled, otherwise use Immediate, or Mailbox if Immediate not available
++			if (!swapOnVSync)
+ 			{
+-				if (presentMode == vk::PresentModeKHR::eMailbox)
+-					mailboxSupported = true;
+-#if HOST_CPU != CPU_ARM && HOST_CPU != CPU_ARM64 && !defined(__ANDROID__)
+-				if (swapOnVSync && presentMode == vk::PresentModeKHR::eMailbox
+-						&& vendorID != VENDOR_ATI && vendorID != VENDOR_AMD)
++				bool mailboxSupported = false;
++				for (auto& presentMode : physicalDevice.getSurfacePresentModesKHR(GetSurface()))
+ 				{
+-					INFO_LOG(RENDERER, "Using mailbox present mode");
+-					swapchainPresentMode = vk::PresentModeKHR::eMailbox;
+-					break;
++					if (presentMode == vk::PresentModeKHR::eMailbox)
++						mailboxSupported = true;
++					if (presentMode == vk::PresentModeKHR::eImmediate)
++					{
++						INFO_LOG(RENDERER, "Using immediate present mode");
++						swapchainPresentMode = vk::PresentModeKHR::eImmediate;
++						break;
++					}
+ 				}
+-#endif
+-				if (!swapOnVSync && presentMode == vk::PresentModeKHR::eImmediate)
++				if (swapchainPresentMode == vk::PresentModeKHR::eFifo && mailboxSupported)
+ 				{
+-					INFO_LOG(RENDERER, "Using immediate present mode");
+-					swapchainPresentMode = vk::PresentModeKHR::eImmediate;
+-					break;
++					// prefer mailbox over FIFO if immediate isn't available
++					INFO_LOG(RENDERER, "Using mailbox present mode");
++					swapchainPresentMode = vk::PresentModeKHR::eMailbox;
+ 				}
+ 			}
+-			if (!swapOnVSync && swapchainPresentMode == vk::PresentModeKHR::eFifo && mailboxSupported)
+-			{
+-				// prefer mailbox over FIFO if immediate isn't available
+-				INFO_LOG(RENDERER, "Using mailbox present mode");
+-				swapchainPresentMode = vk::PresentModeKHR::eMailbox;
+-			}
+ #ifndef SWAPPY
+ 			if (swapOnVSync && config::DupeFrames && settings.display.refreshRate > 60.f)
+ 				swapInterval = settings.display.refreshRate / 60.f;
+@@ -989,14 +986,22 @@ bool VulkanContext::recreateSwapChainIfNeeded()
+ 
+ void VulkanContext::NewFrame()
+ {
++#ifdef WH_TEST
++	if (const char *f = getenv("WH_VKSTUCK")) {
++		static int n;
++		if (++n >= atoi(f))
++			throw InvalidVulkanContext();
++	}
++#endif
+ 	recreateSwapChainIfNeeded();
+ 	if (!IsValid())
+ 		throw InvalidVulkanContext();
+-	vk::Result res = device->acquireNextImageKHR(*swapChain, UINT64_MAX, *imageAcquiredSemaphores[currentSemaphore], nullptr, &currentImage);
+-	if (res != vk::Result::eSuccess)
++	vk::Result res = device->acquireNextImageKHR(*swapChain, vkTimeout, *imageAcquiredSemaphores[currentSemaphore], nullptr, &currentImage);
++	// "Suboptimal" still gives a usable image. Recreating the swap chain each time would freeze the picture
++	if (res != vk::Result::eSuccess && res != vk::Result::eSuboptimalKHR)
+ 		throw InvalidVulkanContext();
+ 	try {
+-		res = device->waitForFences(*drawFences[currentImage], true, UINT64_MAX);
++		res = device->waitForFences(*drawFences[currentImage], true, vkTimeout);
+ 		if (res != vk::Result::eSuccess)
+ 			throw InvalidVulkanContext();
+ 	} catch (const vk::SystemError& e) {
+@@ -1199,11 +1204,19 @@ void VulkanContext::PresentFrame(vk::Image image, vk::ImageView imageView, const
+ 			EndFrame(overlayCmdBuffer);
+ 			static_cast<BaseVulkanRenderer*>(renderer)->RenderVideoRouting();
+ 			
++			failedFrames = 0;
+ 		} catch (const InvalidVulkanContext&) {
+ 			// Re-create swap chain
+ 			resized = true;
++			failedFrames++;
++		} catch (const std::exception& e) {
++			ERROR_LOG(RENDERER, "Vulkan: cannot draw: %s", e.what());
++			resized = true;
++			failedFrames += 1000;
+ 		}
+ 	}
++	else if (imageView)
++		failedFrames++;
+ }
+ 
+ void VulkanContext::PresentLastFrame()
+@@ -1221,7 +1234,7 @@ void VulkanContext::term()
+ 	{
+ 		std::vector<vk::Fence> allFences = vk::uniqueToRaw(drawFences);
+ 		try {
+-			vk::Result res = device->waitForFences(allFences, true, UINT64_MAX);
++			vk::Result res = device->waitForFences(allFences, true, vkTimeout);
+ 			if (res != vk::Result::eSuccess)
+ 				INFO_LOG(RENDERER, "VulkanContext::term: waitForFences failed %d", (int)res);
+ 		} catch (const vk::SystemError& e) {
+@@ -1231,7 +1244,11 @@ void VulkanContext::term()
+ 	imguiDriver.reset();
+ 	if (device && pipelineCache)
+ 	{
+-		std::vector<u8> cacheData = device->getPipelineCacheData(*pipelineCache);
++		std::vector<u8> cacheData;
++		try {
++			cacheData = device->getPipelineCacheData(*pipelineCache);
++		} catch (const vk::SystemError& e) {
++		}
+ 		if (!cacheData.empty())
+ 		{
+ 			std::string cachePath = hostfs::getShaderCachePath("vulkan_pipeline.cache");
+@@ -1579,7 +1596,7 @@ bool VulkanContext::GetLastFrame(std::vector<u8>& data, int& width, int& height)
+ 	vk::SubmitInfo submitInfo(nullptr, nullptr, commandBuffer.get(), nullptr);
+ 	graphicsQueue.submit(submitInfo, *fence);
+ 
+-	vk::Result res = device->waitForFences(fence.get(), true, UINT64_MAX);
++	vk::Result res = device->waitForFences(fence.get(), true, vkTimeout);
+ 	if (res != vk::Result::eSuccess)
+ 		WARN_LOG(RENDERER, "VulkanContext::GetLastFrame: waitForFences failed %d", (int)res);
+ 
+diff --git a/core/rend/vulkan/vulkan_context.h b/core/rend/vulkan/vulkan_context.h
+index f2d8293e4..c4481eab6 100644
+--- a/core/rend/vulkan/vulkan_context.h
++++ b/core/rend/vulkan/vulkan_context.h
+@@ -103,6 +103,8 @@ public:
+ 	VkInstance GetInstance() const { return static_cast<VkInstance>(instance.get()); }
+ 	u32 GetGraphicsQueueFamilyIndex() const { return graphicsQueueIndex; }
+ 	void resize() override { resized = true; }
++	// Nothing could be drawn for too long: another graphics engine is needed
++	bool isStuck() const { return failedFrames >= 90; }
+ 	bool IsValid() { return width != 0 && height != 0; }
+ 	void NewFrame();
+ 	void BeginRenderPass();
+@@ -217,6 +219,7 @@ private:
+ 	u32 width = 0;
+ 	u32 height = 0;
+ 	bool resized = false;
++	int failedFrames = 0;
+ 	bool swapOnVSync = true;
+ 	vk::UniqueInstance instance;
+ 	vk::PhysicalDevice physicalDevice;
+diff --git a/core/rend/vulkan/vulkan_renderer.cpp b/core/rend/vulkan/vulkan_renderer.cpp
+index 2af8fdd87..d3f15c64d 100644
+--- a/core/rend/vulkan/vulkan_renderer.cpp
++++ b/core/rend/vulkan/vulkan_renderer.cpp
+@@ -66,6 +66,7 @@ BaseTextureCacheData *BaseVulkanRenderer::GetTexture(TSP tsp, TCW tcw, int area)
+ 		//if (textureCache.IsInFlight(tf, true))
+ 		//	textureCache.DestroyLater(tf);
+ 		tf->SetCommandBuffer(texCommandBuffer);
++		tf->SetFlightManager(&texCommandPool);
+ 		if (!tf->Update())
+ 		{
+ 			tf->SetCommandBuffer(nullptr);
+@@ -84,6 +85,13 @@ BaseTextureCacheData *BaseVulkanRenderer::GetTexture(TSP tsp, TCW tcw, int area)
+ 	return tf;
+ }
+ 
++// The graphics card must be done with the textures before they are deleted
++void BaseVulkanRenderer::clearTextureCache()
++{
++	GetContext()->WaitIdle();
++	textureCache.Clear();
++}
++
+ void BaseVulkanRenderer::Process(TA_context* ctx)
+ {
+ 	rendContext = &ctx->rend;
+@@ -93,10 +101,17 @@ void BaseVulkanRenderer::Process(TA_context* ctx)
+ 			clearLastFrame = false;
+ 	}
+ 	if (resetTextureCache) {
+-		textureCache.Clear();
++		clearTextureCache();
+ 		resetTextureCache = false;
+ 	}
+ 
++#ifdef WH_TEST
++	if (const char *f = getenv("WH_VKFAIL")) {
++		static int n;
++		if (++n >= atoi(f))
++			throw vk::DeviceLostError("simulated");
++	}
++#endif
+ 	texCommandPool.BeginFrame();
+ 	textureCache.SetCurrentIndex(texCommandPool.GetIndex());
+ 	textureCache.Cleanup();
+@@ -287,7 +302,7 @@ public:
+ 				BaseInit(screenDrawer.GetRenderPass());
+ 				emulateFramebuffer = config::EmulateFramebuffer;
+ 			}
+-			else if (ctx->rend.isRTT) {
++			else if (ctx->rend.isRTT || resetTextureCache) {
+ 				screenDrawer.EndRenderPass();
+ 			}
+ 			BaseVulkanRenderer::Process(ctx);
+@@ -352,6 +367,11 @@ protected:
+ 		screenDrawer.Init(&samplerManager, &shaderManager, viewport);
+ 	}
+ 
++	void clearTextureCache() override {
++		screenDrawer.EndRenderPass();
++		BaseVulkanRenderer::clearTextureCache();
++	}
++
+ private:
+ 	SamplerManager samplerManager;
+ 	ScreenDrawer screenDrawer;
+diff --git a/core/rend/vulkan/vulkan_renderer.h b/core/rend/vulkan/vulkan_renderer.h
+index 2a6f162be..9b14d40d2 100644
+--- a/core/rend/vulkan/vulkan_renderer.h
++++ b/core/rend/vulkan/vulkan_renderer.h
+@@ -60,6 +60,7 @@ protected:
+ 		viewport.height = h;
+ 	}
+ 
++	virtual void clearTextureCache();
+ 	void CheckFogTexture();
+ 	void CheckPaletteTexture();
+ 	bool presentFramebuffer();
 diff --git a/core/sdl/sdl.cpp b/core/sdl/sdl.cpp
-index 04e6a60..395b788 100644
+index 04e6a606e..b6074db93 100644
 --- a/core/sdl/sdl.cpp
 +++ b/core/sdl/sdl.cpp
 @@ -32,6 +32,8 @@
@@ -654,8 +1484,14 @@ index 04e6a60..395b788 100644
  #include "oslib/i18n.h"
  #include <unordered_map>
  #include <algorithm>
-@@ -42,8 +44,8 @@
+@@ -39,11 +41,14 @@
+ #include <cstdlib>
+ #include <cstdio>
+ 
++#include "wildhope/wh_config.h"
++#include "wildhope/wildhope.h"
  static SDL_Window* window = NULL;
++static void wh_place_window(int mode);
  static u32 windowFlags;
  
 -#define WINDOW_WIDTH  640
@@ -665,7 +1501,7 @@ index 04e6a60..395b788 100644
  
  static std::unordered_map<u32, std::shared_ptr<SDLMouse>> sdl_mice;
  static std::shared_ptr<SDLKeyboardDevice> sdl_keyboard;
-@@ -74,6 +76,8 @@ static struct SDLDeInit
+@@ -74,6 +79,8 @@ static struct SDLDeInit
  
  static void sdl_open_joystick(int index)
  {
@@ -674,7 +1510,7 @@ index 04e6a60..395b788 100644
  	if (settings.naomi.slave)
  		return;
  	SDL_Joystick *pJoystick = SDL_JoystickOpen(index);
-@@ -119,7 +123,7 @@ static void setWindowTitleGame()
+@@ -119,7 +126,7 @@ static void setWindowTitleGame()
  		else
  			title = settings.content.title;
  	}
@@ -683,7 +1519,7 @@ index 04e6a60..395b788 100644
  }
  
  static void captureMouse(bool capture)
-@@ -142,7 +146,7 @@ static void captureMouse(bool capture)
+@@ -142,7 +149,7 @@ static void captureMouse(bool capture)
  		{
  			if (config::UseRawInput)
  				SDL_ShowCursor(SDL_DISABLE);
@@ -692,7 +1528,7 @@ index 04e6a60..395b788 100644
  			mouseCaptured = true;
  		}
  	}
-@@ -153,7 +157,7 @@ static void emuEventCallback(Event event, void *)
+@@ -153,7 +160,7 @@ static void emuEventCallback(Event event, void *)
  	switch (event)
  	{
  	case Event::Terminate:
@@ -701,7 +1537,7 @@ index 04e6a60..395b788 100644
  		sdl_stopHaptic(0);
  		break;
  	case Event::Pause:
-@@ -235,7 +239,7 @@ void input_sdl_init()
+@@ -235,7 +242,7 @@ void input_sdl_init()
  		if (rv > 0)
  			DEBUG_LOG(INPUT ,"%d mappings loaded from %s", rv, db.c_str());
  
@@ -710,7 +1546,15 @@ index 04e6a60..395b788 100644
  			die("SDL: error initializing Joystick subsystem");
  	}
  	sdlDeInit.initialized = true;
-@@ -425,19 +429,12 @@ void input_sdl_handle()
+@@ -384,6 +391,7 @@ void input_sdl_handle()
+ 						if (window_fullscreen)
+ 						{
+ 							SDL_SetWindowFullscreen(window, 0);
++							wh_place_window(wildhope::opt.window == 0 ? 1 : wildhope::opt.window);
+ 							if (!gameRunning || !mouseCaptured)
+ 								SDL_ShowCursor(SDL_ENABLE);
+ 						}
+@@ -425,19 +433,12 @@ void input_sdl_handle()
  					};
  					if (event.type == SDL_KEYDOWN)
  					{
@@ -731,7 +1575,15 @@ index 04e6a60..395b788 100644
  				}
  				break;
  
-@@ -604,8 +601,16 @@ void input_sdl_handle()
+@@ -456,6 +457,7 @@ void input_sdl_handle()
+ 				{
+ 					bool scaleChanged = sdl_update_display_metrics(window, windowFlags);
+ 					GraphicsContext::Instance()->resize();
++					wildhope::displayChanged();
+ 					if (scaleChanged)
+ 						gui_updateStyle();
+ 				}
+@@ -604,8 +606,16 @@ void input_sdl_handle()
  				sdl_close_joystick((SDL_JoystickID)event.jdevice.which);
  				break;
  
@@ -749,7 +1601,7 @@ index 04e6a60..395b788 100644
  				SDL_free(event.drop.file);
  				break;
  
-@@ -644,6 +649,7 @@ void input_sdl_handle()
+@@ -644,6 +654,7 @@ void input_sdl_handle()
  				break;
  		}
  	}
@@ -757,11 +1609,39 @@ index 04e6a60..395b788 100644
  }
  
  void sdlReceiveSlaveKeyboardEvent(u16 scancode, bool pressed)
-@@ -666,6 +672,24 @@ void sdlReceiveSlaveKeyboardEvent(u16 scancode, bool pressed)
+@@ -666,6 +677,50 @@ void sdlReceiveSlaveKeyboardEvent(u16 scancode, bool pressed)
  
  static float hdpiScaling = 1.f;
  
 +// 0 full screen, 1 720p, 2 1080p, 3 1440p
++void sdl_wh_display(int& width, int& height)
++{
++	SDL_Rect r{ 0, 0, 1920, 1080 };
++	SDL_GetDisplayBounds(std::max(window == nullptr ? 0 : SDL_GetWindowDisplayIndex(window), 0), &r);
++	width = r.w;
++	height = r.h;
++}
++
++// A window as large as the screen has no room for a title bar: it covers the screen without borders
++static void wh_place_window(int mode)
++{
++	const int display = std::max(SDL_GetWindowDisplayIndex(window), 0);
++	SDL_Rect r{ 0, 0, 1920, 1080 };
++	SDL_GetDisplayBounds(display, &r);
++	mode = std::clamp(mode, 1, wildhope::WINDOW_SIZES - 1);
++	while (mode > 1 && (wildhope::windowSizes[mode][0] > r.w || wildhope::windowSizes[mode][1] > r.h))
++		mode--;
++	const int w = wildhope::windowSizes[mode][0], h = wildhope::windowSizes[mode][1];
++	const bool full = w >= r.w || h >= r.h;
++	SDL_SetWindowBordered(window, full ? SDL_FALSE : SDL_TRUE);
++	SDL_SetWindowSize(window, w, h);
++	if (full)
++		SDL_SetWindowPosition(window, r.x + (r.w - w) / 2, r.y + (r.h - h) / 2);
++	else
++		SDL_SetWindowPosition(window, SDL_WINDOWPOS_CENTERED_DISPLAY(display), SDL_WINDOWPOS_CENTERED_DISPLAY(display));
++	NOTICE_LOG(COMMON, "Window %d x %d%s, screen %d x %d", w, h, full ? " without borders" : "", r.w, r.h);
++}
++
 +void sdl_wh_window(int mode)
 +{
 +	if (window == nullptr)
@@ -770,11 +1650,9 @@ index 04e6a60..395b788 100644
 +		SDL_SetWindowFullscreen(window, SDL_WINDOW_FULLSCREEN_DESKTOP);
 +	else
 +	{
-+		static const int sizes[][2] { { 1280, 720 }, { 1920, 1080 }, { 2560, 1440 } };
 +		SDL_SetWindowFullscreen(window, 0);
 +		SDL_RestoreWindow(window);
-+		SDL_SetWindowSize(window, sizes[mode - 1][0], sizes[mode - 1][1]);
-+		SDL_SetWindowPosition(window, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
++		wh_place_window(mode);
 +	}
 +	window_fullscreen = mode == 0;
 +}
@@ -782,7 +1660,7 @@ index 04e6a60..395b788 100644
  bool sdl_update_display_metrics(SDL_Window *window, u32 windowFlags)
  {
  	float oldPointScale = settings.display.pointScale;
-@@ -829,6 +853,7 @@ bool sdl_recreate_window(u32 flags)
+@@ -829,6 +884,7 @@ bool sdl_recreate_window(u32 flags)
  		settings.display.uiScale = 1.4f;
  	}
  #else
@@ -790,7 +1668,7 @@ index 04e6a60..395b788 100644
  	windowPos.x = config::loadInt("window", "left", windowPos.x);
  	windowPos.y = config::loadInt("window", "top", windowPos.y);
  	windowPos.w = config::loadInt("window", "width", windowPos.w);
-@@ -878,7 +903,7 @@ bool sdl_recreate_window(u32 flags)
+@@ -878,7 +934,7 @@ bool sdl_recreate_window(u32 flags)
  	flags |= SDL_WINDOW_FULLSCREEN;
  #endif
  
@@ -799,8 +1677,37 @@ index 04e6a60..395b788 100644
  			windowPos.w * hdpiScaling, windowPos.h * hdpiScaling, flags);
  	if (window == nullptr)
  	{
+@@ -915,6 +971,9 @@ bool sdl_recreate_window(u32 flags)
+ 	}
+ #endif
+ 
++	if (!window_fullscreen)
++		wh_place_window(wildhope::opt.window == 0 ? 1 : wildhope::opt.window);
++
+ 	void *windowCtx = window;
+ #ifdef _WIN32
+ 	if (isDirectX(config::RendererType))
+@@ -956,6 +1015,7 @@ bool sdl_recreate_window(u32 flags)
+ 	}
+ 	settings.display.width = std::max(settings.display.width, 1);
+ 	settings.display.height = std::max(settings.display.height, 1);
++	wildhope::displayChanged();
+ 
+ 	return true;
+ }
+@@ -1000,6 +1060,10 @@ void sdl_window_create()
+ {
+ 	if (SDL_WasInit(SDL_INIT_VIDEO) == 0)
+ 	{
++#ifdef _WIN32
++		// Sizes in real pixels, whatever the scale chosen in Windows (125 %, 150 %...)
++		SDL_SetHint(SDL_HINT_WINDOWS_DPI_AWARENESS, "permonitorv2");
++#endif
+ 		if (SDL_InitSubSystem(SDL_INIT_VIDEO) != 0)
+ 		{
+ 			die("error initializing SDL Video subsystem");
 diff --git a/core/ui/gui.cpp b/core/ui/gui.cpp
-index 53c84d8..89cb05a 100644
+index 53c84d848..89cb05a47 100644
 --- a/core/ui/gui.cpp
 +++ b/core/ui/gui.cpp
 @@ -17,6 +17,7 @@
@@ -1059,7 +1966,7 @@ index 53c84d8..89cb05a 100644
  	uiThreadRunner.execTasks();
  }
 diff --git a/core/ui/gui_font.cpp b/core/ui/gui_font.cpp
-index 3e3f1b2..1a8089a 100644
+index 3e3f1b215..1a8089aef 100644
 --- a/core/ui/gui_font.cpp
 +++ b/core/ui/gui_font.cpp
 @@ -17,6 +17,7 @@
@@ -1080,7 +1987,7 @@ index 3e3f1b2..1a8089a 100644
  	std::vector<FontEntry> boldFonts;
  	fontConfig.Flags |= ImFontFlags_NoLoadError;
 diff --git a/core/ui/mainui.cpp b/core/ui/mainui.cpp
-index b79559c..d5d18a0 100644
+index b79559cb1..6bfa93507 100644
 --- a/core/ui/mainui.cpp
 +++ b/core/ui/mainui.cpp
 @@ -18,6 +18,7 @@
@@ -1091,7 +1998,17 @@ index b79559c..d5d18a0 100644
  #include "hw/pvr/Renderer_if.h"
  #include "gui.h"
  #include "oslib/oslib.h"
-@@ -52,7 +53,7 @@ bool mainui_rend_frame()
+@@ -28,6 +29,9 @@
+ #include "profiler/fc_profiler.h"
+ #include "oslib/i18n.h"
+ 
++#ifdef USE_VULKAN
++#include "rend/vulkan/vulkan_context.h"
++#endif
+ #include <chrono>
+ #include <thread>
+ 
+@@ -52,7 +56,7 @@ bool mainui_rend_frame()
  			return false;
  		}
  #ifndef TARGET_IPHONE
@@ -1100,7 +2017,7 @@ index b79559c..d5d18a0 100644
  #endif
  	}
  	else
-@@ -60,6 +61,9 @@ bool mainui_rend_frame()
+@@ -60,9 +64,16 @@ bool mainui_rend_frame()
  		try {
  			if (!emu.render())
  				return false;
@@ -1110,7 +2027,14 @@ index b79559c..d5d18a0 100644
  			if (config::ProfilerEnabled && config::ProfilerDrawToGUI)
  				gui_display_profiler();
  		} catch (const RendererException& e) {
-@@ -84,6 +88,8 @@ void mainui_init()
++			// Change the graphics engine and carry on with the game
++			ERROR_LOG(RENDERER, "%s", e.what());
++			if (wildhope::rendererFailed())
++				return false;
+ 			gui_error(i18n::Ts("Renderer error:") + "\n" + e.what() + "\n\n"
+ 					+ i18n::Ts("The game has been paused but it is recommended to restart Flycast"));
+ 			rend_term_renderer();
+@@ -84,6 +95,8 @@ void mainui_init()
  {
  	if (!rend_init_renderer()) {
  		ERROR_LOG(RENDERER, "Renderer initialization failed");
@@ -1119,7 +2043,7 @@ index b79559c..d5d18a0 100644
  		gui_error(i18n::T("Renderer initialization failed.\nPlease select a different graphics API"));
  	}
  }
-@@ -98,8 +104,8 @@ void mainui_loop(bool forceStart)
+@@ -98,14 +111,28 @@ void mainui_loop(bool forceStart)
  	ThreadName _("Flycast-rend");
  	if (forceStart)
  		mainui_enabled = true;
@@ -1129,7 +2053,69 @@ index b79559c..d5d18a0 100644
  
  	while (mainui_enabled)
  	{
-@@ -141,9 +147,9 @@ void mainui_loop(bool forceStart)
+ 		fc_profiler::startThread("main");
+ 
++#ifdef WH_TEST
++		static double tA, tB; static int tN;
++		const auto c0 = std::chrono::steady_clock::now();
++		const bool okFrame = mainui_rend_frame();
++		const auto c1 = std::chrono::steady_clock::now();
++		struct T { std::chrono::steady_clock::time_point c0, c1; ~T() {
++			if (gui_is_open()) return;
++			tA += std::chrono::duration<double, std::milli>(c1 - c0).count();
++			tB += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - c1).count();
++			if (++tN == 100) { if (getenv("WH_STATS")) printf("PARTS frame %.1f present %.1f\n", tA / 100, tB / 100); tN = 0; tA = tB = 0; }
++		} } timing { c0, c1 };
++		if (okFrame && imguiDriver != nullptr)
++#else
+ 		if (mainui_rend_frame() && imguiDriver != nullptr)
++#endif
+ 		{
+ 			try {
+ 				imguiDriver->present();
+@@ -113,8 +140,41 @@ void mainui_loop(bool forceStart)
+ 				forceReinit = true;
+ 			}
+ 		}
++#ifdef WH_TEST
++		if (getenv("WH_VSYNC") && !gui_is_open())
++		{
++			// a 60 Hz monitor
++			using clk = std::chrono::steady_clock;
++			static const auto t0 = clk::now();
++			static long long lastTick;
++			static int dup, count;
++			static double fifo;
++			const auto before = clk::now();
++			auto tick = (long long)(std::chrono::duration<double>(clk::now() - t0).count() * 60.) + 1;
++			tick = std::max(tick, lastTick + 1);
++			std::this_thread::sleep_until(t0 + std::chrono::duration_cast<clk::duration>(std::chrono::duration<double>(tick / 60.)));
++			if (lastTick != 0)
++				dup += (int)(tick - lastTick - 1);
++			lastTick = tick;
++			if (++count == 300) {
++				printf("VSYNC repeated %d / 300\n", dup);
++				count = dup = 0;
++			}
++			static auto last = clk::now();
++			fifo += std::chrono::duration<double, std::milli>(before - last).count();
++			if (count == 0) { printf("LOOP work %.1f ms\n", fifo / 300); fifo = 0; }
++			last = clk::now();
++		}
++#endif
++		if (const unsigned n = rend_take_presents())
++			wildhope::pace::presentDone(n);
+ 		if (imguiDriver == nullptr)
+ 			forceReinit = true;
++#ifdef USE_VULKAN
++		if (isVulkan(currentRenderer) && VulkanContext::Instance() != nullptr
++				&& VulkanContext::Instance()->isStuck() && config::RendererType == currentRenderer)
++			wildhope::rendererFailed();
++#endif
+ 
+ 		if (config::RendererType != currentRenderer || forceReinit)
+ 		{
+@@ -141,9 +201,9 @@ void mainui_loop(bool forceStart)
  					}
  				}
  			}
@@ -1141,7 +2127,7 @@ index b79559c..d5d18a0 100644
  
  		fc_profiler::endThread(config::ProfilerFrameWarningTime);
 diff --git a/resources/resources.cmake b/resources/resources.cmake
-index 9bf4830..85b8cc8 100644
+index 9bf4830a7..85b8cc8e9 100644
 --- a/resources/resources.cmake
 +++ b/resources/resources.cmake
 @@ -35,7 +35,13 @@ if(NOT LIBRETRO)
@@ -1159,10 +2145,10 @@ index 9bf4830..85b8cc8 100644
          cmrc_add_resources(flycast-resources
                  WHENCE resources
 diff --git a/shell/windows/flycast.rc b/shell/windows/flycast.rc
-index 5778f56..d8143cd 100644
+index 5778f564e..415b5ba5d 100644
 --- a/shell/windows/flycast.rc
 +++ b/shell/windows/flycast.rc
-@@ -1,18 +1,6 @@
+@@ -1,39 +1,26 @@
 -// Microsoft Visual C++ generated resource script.
 -//
  #include "resource.h"
@@ -1181,8 +2167,12 @@ index 5778f56..d8143cd 100644
 +IDI_ICON1               ICON                    "../../wildhope/wildhope.ico"
  
  1 VERSIONINFO
- FILEVERSION     1,0,0,0
-@@ -22,18 +10,17 @@ BEGIN
+-FILEVERSION     1,0,0,0
+-PRODUCTVERSION  1,0,0,0
++FILEVERSION     1,1,0,0
++PRODUCTVERSION  1,1,0,0
+ BEGIN
+   BLOCK "StringFileInfo"
    BEGIN
      BLOCK "040904E4"
      BEGIN
@@ -1195,12 +2185,12 @@ index 5778f56..d8143cd 100644
 -      VALUE "ProductName", "Flycast is a multiplatform Sega Dreamcast, Naomi and Atomiswave emulator"
 -      VALUE "ProductVersion", GIT_VERSION
 +      VALUE "FileDescription", "Wild Riders Arcade 4K"
-+      VALUE "FileVersion", "1.0.0"
++      VALUE "FileVersion", "1.1.0"
 +      VALUE "InternalName", "Wild Riders Arcade 4K"
 +      VALUE "LegalCopyright", "GPLv2. Based on Flycast (flyinghead and contributors)."
 +      VALUE "OriginalFilename", "Wild Riders Arcade 4K.exe"
 +      VALUE "ProductName", "Wild Riders Arcade 4K"
-+      VALUE "ProductVersion", "1.0.0"
++      VALUE "ProductVersion", "1.1.0"
      END
    END
    BLOCK "VarFileInfo"

@@ -39,8 +39,8 @@ Your `wldrider.zip` must hold these 11 files. The launcher checks them, whatever
 - The machine's rear brake, on its own key, to drift
 - Difficulty, Japanese / USA / Export versions, tutorial balloons on or off
 - Cheats: police kept far behind, points up to x10, start in any of the 18 sections
-- DirectX 11, Vulkan or OpenGL
-- Launcher and pause menu in English and French
+- DirectX 11, Vulkan or OpenGL, with an automatic change if one fails
+- Launcher and pause menu in English, French and Brazilian Portuguese (the game itself stays in English or Japanese)
 
 ## Default controls
 | | Keyboard | Gamepad |
@@ -61,8 +61,8 @@ Your `wldrider.zip` must hold these 11 files. The launcher checks them, whatever
 Pull just before **JUMP**, push just before **SLIDE**.
 
 ## If something goes wrong
-- **It is slow:** in **Picture**, lower **Textures** first, then **Game resolution**, and keep **Transparency** on Fast.
-- **No picture:** the program switches to OpenGL by itself. You can also pick the engine in **Picture > Graphics engine**.
+- **It is slow:** in **Picture**, lower **Textures** first, then **Game resolution**, keep **Transparency** on Fast and **Vertical sync** on.
+- **The game freezes or shows no picture:** the program changes the graphics engine by itself after a few seconds. You can also pick the engine in **Picture > Graphics engine**.
 - **Your files:** the ROM copy and the save are in the `data` folder next to the program, the settings in `wildriders.cfg`.
 
 ## How it works

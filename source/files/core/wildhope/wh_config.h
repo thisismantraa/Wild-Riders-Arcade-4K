@@ -6,12 +6,12 @@ namespace wildhope
 // Everything the launcher can change. Saved in the [wildhope] section.
 struct Settings
 {
-	int language = 1;		// 0 French, 1 English
+	int language = 1;		// 0 French, 1 English, 2 Brazilian Portuguese
 	int resolution = 0;		// 0 screen, 480, 720, 1080, 1440, 2160
 	int format = 1;			// 0 4:3, 1 16:9, 2 ultra-wide
 	int textures = 4;		// 1 original, 2, 4, 6
 	int aniso = 16;			// 1, 4, 16
-	int window = 0;			// 0 full screen, 1 1280x720, 2 1920x1080, 3 2560x1440
+	int window = 0;			// 0 full screen, or an index in windowSizes
 	bool vsync = true;
 	bool showFps = false;
 	int renderer = 0;		// 0 DirectX 11, 1 Vulkan, 2 OpenGL
@@ -35,6 +35,9 @@ struct Settings
 	void apply(bool live) const;	// to the engine
 };
 extern Settings opt;
+// 0 is the full screen. The order is the one of version 1.0, plus the largest
+constexpr int WINDOW_SIZES = 5;
+constexpr int windowSizes[WINDOW_SIZES][2] { { 0, 0 }, { 1280, 720 }, { 1920, 1080 }, { 2560, 1440 }, { 3840, 2160 } };
 
 enum Action { Gas, Brake, RearBrake, Left, Right, Pull, Push, Start, Forward, Rewind, Save, Load, Pause, ACTIONS };
 struct Bindings

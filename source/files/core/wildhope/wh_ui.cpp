@@ -24,6 +24,7 @@
 #include <vector>
 
 void sdl_wh_window(int mode);
+void sdl_wh_display(int& width, int& height);
 void dc_exit();
 
 namespace wildhope
@@ -69,8 +70,8 @@ static double clockNow()
 static double pageOpened;
 
 static ImVec2 P(float x, float y) { return ImVec2(O.x + x * S, O.y + y * S); }
-static bool fr() { return opt.language == 0; }
-static const char *L(const char *f, const char *e) { return fr() ? f : e; }
+static const char *L(const char *const t[2]) { return tr(t[0], t[1]); }
+static const char *L(const char *f, const char *e) { return tr(f, e); }
 
 static ImVec2 textSize(ImFont *f, float size, const std::string& s) {
 	ImVec2 v = f->CalcTextSizeA(size * S, FLT_MAX, 0.f, s.c_str());
@@ -360,13 +361,20 @@ static void row(const std::string& label, const std::string& value, const std::s
 }
 static std::string onOff(bool b) { return b ? L("OUI", "ON") : L("NON", "OFF"); }
 
+static std::string pictureSize(int h)
+{
+	const int w = opt.format == 0 ? h * 4 / 3 : opt.format == 1 ? (h * 16 / 9 + 1) / 2 * 2 : h * settings.display.width / std::max(settings.display.height, 1);
+	return std::to_string(w) + "×" + std::to_string(h);
+}
 static void pageImage()
 {
-	const char *res[] { "ÉCRAN", "480P", "720P", "1080P", "1440P", "4K (2160P)" };
-	const char *resEn[] { "SCREEN", "480P", "720P", "1080P", "1440P", "4K (2160P)" };
-	int ri = opt.resolution == 0 ? 0 : opt.resolution == 480 ? 1 : opt.resolution == 720 ? 2 : opt.resolution == 1080 ? 3 : opt.resolution == 1440 ? 4 : 5;
-	row(L("Résolution du jeu", "Game resolution"), fr() ? res[ri] : resEn[ri],
-		L("La 3D est vraiment calculée à cette taille : rien n'est agrandi, tout reste net jusqu'en 4K. « Écran » suit ton moniteur.",
+	int dw, dh;
+	sdl_wh_display(dw, dh);
+	const int h = opt.resolution;
+	const bool bigger = h > dh;
+	row(L("Résolution du jeu", "Game resolution"), h == 0 ? std::string(L("ÉCRAN", "SCREEN")) + " · " + pictureSize(opt.window == 0 ? dh : settings.display.height) : pictureSize(h),
+		bigger ? L("Plus grand que ton moniteur : contours plus fins, mais bien plus lourd pour la carte graphique.", "Larger than your monitor: finer edges, but much heavier for the graphics card.")
+		: L("La 3D est vraiment calculée à cette taille : rien n'est agrandi, tout reste net jusqu'en 4K. « Écran » suit ton moniteur.",
 		  "The 3D is really drawn at this size: nothing is stretched, everything stays sharp up to 4K. \"Screen\" follows your monitor."),
 		[](int d) { cycle(opt.resolution, {0, 480, 720, 1080, 1440, 2160}, d); });
 	row(L("Format", "Aspect ratio"), opt.format == 0 ? "4/3 ORIGINAL" : opt.format == 1 ? "16/9" : L("ULTRA-LARGE", "ULTRA-WIDE"),
@@ -380,15 +388,22 @@ static void pageImage()
 	row(L("Netteté des routes", "Road sharpness"), opt.aniso == 1 ? L("D'ORIGINE", "ORIGINAL") : std::string("×") + std::to_string(opt.aniso),
 		L("Garde le bitume et les marquages nets jusqu'au bout de la route.", "Keeps the asphalt and the markings sharp all the way down the road."),
 		[](int d) { cycle(opt.aniso, {1, 4, 16}, d); });
-	row(L("Fenêtre", "Window"), opt.window == 0 ? L("PLEIN ÉCRAN", "FULL SCREEN") : opt.window == 1 ? "1280×720" : opt.window == 2 ? "1920×1080" : "2560×1440",
-		L("F11 ou Alt+Entrée bascule aussi pendant le jeu.", "F11 or Alt+Enter also switches during the game."),
-		[](int d) { cycle(opt.window, {0, 1, 2, 3}, d); sdl_wh_window(opt.window); });
-	row(L("Synchro verticale", "Vertical sync"), onOff(opt.vsync), L("Évite les images coupées en deux.", "Avoids torn images."), [](int) { opt.vsync = !opt.vsync; });
+	row(L("Fenêtre", "Window"), opt.window == 0 ? std::string(L("PLEIN ÉCRAN", "FULL SCREEN")) : std::to_string(windowSizes[opt.window][0]) + "×" + std::to_string(windowSizes[opt.window][1]),
+		L("Seules les tailles possibles sur ton moniteur sont proposées. F11 ou Alt+Entrée bascule aussi pendant le jeu.",
+		  "Only the sizes your monitor can show are listed. F11 or Alt+Enter also switches during the game."),
+		[dw, dh](int d) {
+			do
+				opt.window = (opt.window + (d < 0 ? WINDOW_SIZES - 1 : 1)) % WINDOW_SIZES;
+			while (opt.window != 0 && (windowSizes[opt.window][0] > dw || windowSizes[opt.window][1] > dh));
+			sdl_wh_window(opt.window);
+		});
+	row(L("Synchro verticale", "Vertical sync"), onOff(opt.vsync), L("Évite les images coupées en deux et cale le jeu sur ton écran, pour une fluidité régulière. À laisser activée.",
+		"Avoids torn images, and locks the game to your monitor for a steady ride. Best left on."), [](int) { opt.vsync = !opt.vsync; });
 	row(L("Transparences", "Transparency"), opt.perPixel ? L("PARFAITES", "PERFECT") : L("RAPIDES", "FAST"),
 		L("« Parfaites » trie chaque pixel : pour une bonne carte graphique.", "\"Perfect\" sorts every pixel: for a good graphics card."), [](int) { opt.perPixel = !opt.perPixel; });
 	row(L("Moteur graphique", "Graphics engine"), opt.renderer == 0 ? "DIRECTX 11" : opt.renderer == 1 ? "VULKAN" : "OPENGL",
 		L("À changer seulement si l'image pose problème sur ton PC.", "Only change this if the picture misbehaves on your PC."), [](int d) { cycle(opt.renderer, {0, 1, 2}, d); });
-	row(L("Compteur d'images", "Frame counter"), onOff(opt.showFps), L("Affiche le nombre d'images par seconde.", "Shows the number of frames per second."), [](int) { opt.showFps = !opt.showFps; });
+	row(L("Compteur d'images", "Frame counter"), onOff(opt.showFps), L("Affiche les images par seconde et la taille réelle de l'image.", "Shows the frames per second and the real size of the picture."), [](int) { opt.showFps = !opt.showFps; });
 }
 static bool inGame() { return emu.running() || !settings.content.path.empty(); }
 static std::string nextStart(const char *f, const char *e)
@@ -406,7 +421,7 @@ static void pageGame()
 		nextStart("Export : anglais, mètres et km/h. États-Unis : anglais, pieds et mph. Japon : japonais, mètres et km/h.", "Export: English, metres and km/h. USA: English, feet and mph. Japan: Japanese, metres and km/h."),
 		[](int d) { cycle(opt.version, {0, 1, 2}, d); });
 	static const char *const diff[5][2] { {"TRÈS FACILE","VERY EASY"}, {"FACILE","EASY"}, {"NORMALE","NORMAL"}, {"DURE","HARD"}, {"TRÈS DURE","VERY HARD"} };
-	row(L("Difficulté", "Difficulty"), diff[std::clamp(opt.difficulty, 0, 4)][!fr()],
+	row(L("Difficulté", "Difficulty"), L(diff[std::clamp(opt.difficulty, 0, 4)]),
 		L("Le vrai réglage caché de la borne d'arcade.", "The real hidden setting of the arcade machine."), [](int d) { cycle(opt.difficulty, {0, 1, 2, 3, 4}, d); });
 	row(L("Passer les consignes", "Skip the instructions"), onOff(opt.skipTutorial),
 		L("Enlève les bulles d'aide du début, comme la pédale de frein + Start sur la borne.", "Removes the help balloons, like the brake pedal + Start on the machine."), [](int) { opt.skipTutorial = !opt.skipTutorial; });
@@ -433,7 +448,7 @@ static void pageCheats()
 		[](int) { opt.cheatPolice = !opt.cheatPolice; }, opt.cheatPolice);
 	row(L("Points Wild", "Wild points"), std::string("×") + std::to_string(opt.cheatPoints),
 		L("Multiplie tous les points gagnés.", "Multiplies every point you earn."), [](int d) { cycle(opt.cheatPoints, {1, 2, 5, 10}, d); }, opt.cheatPoints > 1);
-	row(L("Départ", "Start at"), sectionNames[opt.startSection][!fr()],
+	row(L("Départ", "Start at"), L(sectionNames[opt.startSection]),
 		L("Commence directement dans la section choisie. Se règle avant de choisir ton pilote.", "Starts right in the chosen section. Set it before you choose your rider."),
 		[](int d) { opt.startSection = (opt.startSection + (d < 0 ? SECTIONS : 1)) % (SECTIONS + 1); }, opt.startSection > 0);
 }
@@ -454,7 +469,7 @@ static void pageControls()
 	for (int i = 0; i < ACTIONS; i++)
 	{
 		const float y = rowY + i * h;
-		text(fText, 25, rowX0 + (y - 160) * -0.055f + 18, y + 6, INK, names[i][!fr()]);
+		text(fText, 25, rowX0 + (y - 160) * -0.055f + 18, y + 6, INK, L(names[i]));
 		for (int c = 0; c < 2; c++)
 		{
 			const float x0 = rowX1 - cw * (2 - c) - (c ? 0 : 14), x1 = x0 + cw - 8;
@@ -483,12 +498,12 @@ static void settingsPanel(bool paused)
 	const int tabItem = (int)items.size();
 	for (int i = 0; i < 4; i++)
 	{
-		const float w = textSize(fPop, 30, tabs[i][!fr()]).x + 46;
+		const float w = textSize(fPop, 30, L(tabs[i])).x + 46;
 		const bool f = add({x, 76}, {x + w, 134}, 1, L("Page Haut / Page Bas (ou LB / RB) change de page.", "Page Up / Page Down (or LB / RB) changes the page."), [i](int) { tab = i; });
 		const bool on = tab == i;
 		const float up = on ? 10 : 0;
 		quad({x + 12, 84 - up}, {x + w, 80 - up}, {x + w - 8, 144}, {x, 144}, on ? PINK : f ? YELLOW : WHITE, 5);
-		text(fPop, 30, x + w / 2 + 2, 96 - up, on ? WHITE : INK, tabs[i][!fr()], 0.5f);
+		text(fPop, 30, x + w / 2 + 2, 96 - up, on ? WHITE : INK, L(tabs[i]), 0.5f);
 		x += w + 8;
 	}
 	if (!input::capturing())
@@ -640,8 +655,9 @@ void drawLauncher()
 	float x = 1580;
 	smallLink(x, 6, L("QUITTER", "QUIT"), L("À bientôt sur la route.", "See you on the road."), [](int) { dc_exit(); });
 	// both languages are always shown, the one in use is highlighted
-	smallLink(x, 6, "FRANÇAIS", L("Le lanceur est en français.", "Switch the launcher to French."), [](int) { opt.language = 0; opt.save(); }, fr());
-	smallLink(x, 6, "ENGLISH", L("Passe le lanceur en anglais.", "The launcher is in English."), [](int) { opt.language = 1; opt.save(); }, !fr());
+	smallLink(x, 6, "PORTUGUÊS (BR)", L("Affiche le lanceur en portugais du Brésil.", "Shows the launcher in Brazilian Portuguese."), [](int) { opt.language = 2; opt.save(); }, opt.language == 2);
+	smallLink(x, 6, "FRANÇAIS", L("Affiche le lanceur en français.", "Shows the launcher in French."), [](int) { opt.language = 0; opt.save(); }, opt.language == 0);
+	smallLink(x, 6, "ENGLISH", L("Affiche le lanceur en anglais.", "Shows the launcher in English."), [](int) { opt.language = 1; opt.save(); }, opt.language == 1);
 	if (ready)
 	{
 		float lx = 232;
@@ -672,7 +688,7 @@ void drawPause()
 	dl->AddPolyline(p.data(), (int)p.size(), INK, ImDrawFlags_Closed, 9 * S);
 	halftone(-O.x / S, 420, 560, 900 + O.y / S, 18, rgb(255, 140, 0, 130), [](float x, float y) { return std::clamp((y - 420) / 700 - (x - 300) / 1400, 0.f, 0.66f); });
 	blueStrip();
-	lettering(fTitle, 150, 60, 70, "PAUSE", WHITE, rgb(255, 200, 220), 9, 14, PINK, -0.05f, 0.12f);
+	lettering(fTitle, 150, 60, 70, L("PAUSE", "PAUSE"), WHITE, rgb(255, 200, 220), 9, 14, PINK, -0.05f, 0.12f);
 
 	struct Entry { const char *f, *e, *hf, *he; std::function<void(int)> act; };
 	const bool hasSave = dc_getStateCreationDate(config::SavestateSlot) != 0;
@@ -694,10 +710,10 @@ void drawPause()
 	for (int i = 0; i < 5; i++)
 	{
 		const float y = 268 + i * 92, x = 74 - i * 4;
-		const bool f = add({x - 20, y}, {x + 430, y + 82}, 0, fr() ? entries[i].hf : entries[i].he, entries[i].act);
+		const bool f = add({x - 20, y}, {x + 430, y + 82}, 0, L(entries[i].hf, entries[i].he), entries[i].act);
 		if (f)
 			quad({x - 26, y + 8}, {x + 440 + sinf(now * 8) * 5, y - 2}, {x + 424, y + 76}, {x - 14, y + 82}, PINK, 6);
-		lettering(fPop, 58, x, y + 8, fr() ? entries[i].f : entries[i].e, f ? WHITE : INK, f ? WHITE : INK, f ? 4 : 0.01f, f ? 4 : 0, INK, -0.02f, 0.1f);
+		lettering(fPop, 58, x, y + 8, L(entries[i].f, entries[i].e), f ? WHITE : INK, f ? WHITE : INK, f ? 4 : 0.01f, f ? 4 : 0, INK, -0.02f, 0.1f);
 	}
 	settingsPanel(true);
 	balloon(800, 794, 1572, 880, 640, 820);
@@ -779,8 +795,8 @@ void drawHud()
 			last = now;
 			lastCount = MainFrameCount;
 		}
-		char buf[32];
-		snprintf(buf, sizeof(buf), "%.0f FPS", fps);
+		char buf[64];
+		snprintf(buf, sizeof(buf), "%.0f FPS · %s", fps, pictureSize(config::RenderResolution).c_str());
 		const float w = textSize(fPop, 26, buf).x;
 		const float x = 1600 + O.x / S - w - 20;
 		for (int i = 0; i < 8; i++)

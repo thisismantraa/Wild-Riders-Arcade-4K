@@ -93,6 +93,10 @@ void start(bool on)
 
 static void capture()
 {
+#ifdef WH_TEST
+	const auto t0 = std::chrono::steady_clock::now();
+	size_t testPages = 0;
+#endif
 	Snap snap;
 	snap.state.resize(stateCapacity);
 	size_t size = 0;
@@ -119,6 +123,9 @@ static void capture()
 	if (!snaps.empty())
 	{
 		snaps.back().pages.take();
+#ifdef WH_TEST
+		testPages = snaps.back().pages.bytes() / (PAGE_SIZE + 64);
+#endif
 		totalBytes += snaps.back().pages.bytes();
 	}
 	else
@@ -135,6 +142,10 @@ static void capture()
 	}
 	depth = (int)snaps.size();
 	available = snaps.size() > 1;
+#ifdef WH_TEST
+	if (getenv("WH_STATS"))
+		printf("SNAP %.2f ms pages %zu n %zu\n", std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(), testPages, snaps.size());
+#endif
 }
 
 // The CPU is about to run again (game start, end of a pause, state loaded)

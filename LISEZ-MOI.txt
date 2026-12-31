@@ -9,7 +9,7 @@ Windows peut afficher « Windows a protégé votre ordinateur », car le program
 Informations complémentaires > Exécuter quand même.
 
 LANGUE
-Le lanceur est en anglais au départ. Pour le français : bouton FRANÇAIS en haut à droite.
+Le lanceur est en anglais au départ. En haut à droite : FRANÇAIS ou PORTUGUÊS (BR).
 
 TOUCHES (modifiables dans CONTROLS / COMMANDES)
                           Clavier          Manette
@@ -32,7 +32,7 @@ SI LE JEU RAME
 PICTURE > Textures : HD x2 (ou ORIGINAL), puis Game resolution : 1440p ou 1080p, et Transparency : FAST.
 
 SI L'IMAGE NE S'AFFICHE PAS
-Le programme passe tout seul en OpenGL. Tu peux aussi choisir le moteur dans PICTURE > Graphics engine.
+Le programme change tout seul de moteur graphique après quelques secondes. Tu peux aussi choisir le moteur dans PICTURE > Graphics engine.
 
 SAUVEGARDES
 Tout est dans le dossier « data » à côté de Wild Riders Arcade 4K.exe. Garde-le si tu changes de version.
@@ -42,3 +42,8 @@ Wild Riders Arcade 4K est construit sur l'émulateur Flycast (https://github.com
 Les modifications et le script de construction sont dans « source ». Si tu partages le programme, laisse les dossiers
 « source » et « licenses » avec. Polices : Knewave, Bangers, Comic Neue (licence OFL).
 Projet de fan, sans lien avec SEGA. Wild Riders est une marque de SEGA. Ne partage pas ta ROM ni le dossier « data ».
+
+VERSION 1.1
+Vulkan corrigé, avec passage automatique à DirectX 11 en cas de souci. Jeu calé sur l'écran et textures préparées
+petit à petit, contre les saccades. Tailles de fenêtre selon le moniteur, 1920x1080 compris. Portugais du Brésil.
+Le compteur d'images affiche aussi la taille réelle de l'image.

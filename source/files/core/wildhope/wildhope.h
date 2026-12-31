@@ -5,6 +5,17 @@ namespace wildhope {
 void init();
 void onVblank();	// emulation thread, every frame
 bool skipTutorialNow();
+const char *tr(const char *f, const char *e);	// the text in the chosen language
+void displayChanged();		// size of the window or of the screen
+namespace pace
+{
+void start();
+void frame();				// emulation thread, once per vertical blank
+void presentQueued();
+void presentDone(unsigned count);
+void soundLow(bool low);	// not enough sound in advance: catch up
+bool on();					// the sound must not set the speed
+}
 bool rendererFailed();	// nothing gets drawn: change the graphics engine. False if there is no other one
 void drawLauncher();
 void drawPause();

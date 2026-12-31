@@ -355,21 +355,21 @@ std::string keyName(int scancode)
 {
 	if (scancode <= 0)
 		return "-";
-	const bool fr = opt.language == 0;
+	auto T = [](const char *f, const char *e, const char *p) { return opt.language == 0 ? f : opt.language == 2 ? p : e; };
 	switch (scancode)
 	{
-	case SDL_SCANCODE_UP: return fr ? "Haut" : "Up";
-	case SDL_SCANCODE_DOWN: return fr ? "Bas" : "Down";
-	case SDL_SCANCODE_LEFT: return fr ? "Gauche" : "Left";
-	case SDL_SCANCODE_RIGHT: return fr ? "Droite" : "Right";
-	case SDL_SCANCODE_SPACE: return fr ? "Espace" : "Space";
-	case SDL_SCANCODE_LSHIFT: return fr ? "Maj gauche" : "Left Shift";
-	case SDL_SCANCODE_RSHIFT: return fr ? "Maj droite" : "Right Shift";
-	case SDL_SCANCODE_RETURN: return fr ? "Entrée" : "Enter";
-	case SDL_SCANCODE_BACKSPACE: return fr ? "Retour arr." : "Backspace";
-	case SDL_SCANCODE_ESCAPE: return fr ? "Échap" : "Esc";
-	case SDL_SCANCODE_LCTRL: return fr ? "Ctrl gauche" : "Left Ctrl";
-	case SDL_SCANCODE_RCTRL: return fr ? "Ctrl droit" : "Right Ctrl";
+	case SDL_SCANCODE_UP: return T("Haut", "Up", "Cima");
+	case SDL_SCANCODE_DOWN: return T("Bas", "Down", "Baixo");
+	case SDL_SCANCODE_LEFT: return T("Gauche", "Left", "Esquerda");
+	case SDL_SCANCODE_RIGHT: return T("Droite", "Right", "Direita");
+	case SDL_SCANCODE_SPACE: return T("Espace", "Space", "Espaço");
+	case SDL_SCANCODE_LSHIFT: return T("Maj gauche", "Left Shift", "Shift esq.");
+	case SDL_SCANCODE_RSHIFT: return T("Maj droite", "Right Shift", "Shift dir.");
+	case SDL_SCANCODE_RETURN: return T("Entrée", "Enter", "Enter");
+	case SDL_SCANCODE_BACKSPACE: return T("Retour arr.", "Backspace", "Backspace");
+	case SDL_SCANCODE_ESCAPE: return T("Échap", "Esc", "Esc");
+	case SDL_SCANCODE_LCTRL: return T("Ctrl gauche", "Left Ctrl", "Ctrl esq.");
+	case SDL_SCANCODE_RCTRL: return T("Ctrl droit", "Right Ctrl", "Ctrl dir.");
 	default: break;
 	}
 	// The label printed on the key, whatever the layout (AZERTY, QWERTY...)
@@ -380,7 +380,7 @@ std::string keyName(int scancode)
 }
 std::string padName(int code)
 {
-	const bool fr = opt.language == 0;
+	auto T = [](const char *f, const char *e, const char *p) { return opt.language == 0 ? f : opt.language == 2 ? p : e; };
 	if (code < 0)
 		return "-";
 	if (code >= 100)
@@ -388,10 +388,10 @@ std::string padName(int code)
 		const bool neg = code >= 200;
 		switch (code % 100)
 		{
-		case SDL_CONTROLLER_AXIS_LEFTX: return neg ? (fr ? "Stick G gauche" : "L stick left") : (fr ? "Stick G droite" : "L stick right");
-		case SDL_CONTROLLER_AXIS_LEFTY: return neg ? (fr ? "Stick G haut" : "L stick up") : (fr ? "Stick G bas" : "L stick down");
-		case SDL_CONTROLLER_AXIS_RIGHTX: return neg ? (fr ? "Stick D gauche" : "R stick left") : (fr ? "Stick D droite" : "R stick right");
-		case SDL_CONTROLLER_AXIS_RIGHTY: return neg ? (fr ? "Stick D haut" : "R stick up") : (fr ? "Stick D bas" : "R stick down");
+		case SDL_CONTROLLER_AXIS_LEFTX: return neg ? (T("Stick G gauche", "L stick left", "Analóg. E esq.")) : (T("Stick G droite", "L stick right", "Analóg. E dir."));
+		case SDL_CONTROLLER_AXIS_LEFTY: return neg ? (T("Stick G haut", "L stick up", "Analóg. E cima")) : (T("Stick G bas", "L stick down", "Analóg. E baixo"));
+		case SDL_CONTROLLER_AXIS_RIGHTX: return neg ? (T("Stick D gauche", "R stick left", "Analóg. D esq.")) : (T("Stick D droite", "R stick right", "Analóg. D dir."));
+		case SDL_CONTROLLER_AXIS_RIGHTY: return neg ? (T("Stick D haut", "R stick up", "Analóg. D cima")) : (T("Stick D bas", "R stick down", "Analóg. D baixo"));
 		case SDL_CONTROLLER_AXIS_TRIGGERLEFT: return "LT / L2";
 		case SDL_CONTROLLER_AXIS_TRIGGERRIGHT: return "RT / R2";
 		}
@@ -401,9 +401,11 @@ std::string padName(int code)
 			"L3", "R3", "LB / L1", "RB / R1", "Croix haut", "Croix bas", "Croix gauche", "Croix droite" };
 	static const char *const namesEn[] { "A / Cross", "B / Circle", "X / Square", "Y / Triangle", "Back / Select", "Guide", "Start",
 			"L3", "R3", "LB / L1", "RB / R1", "D-pad up", "D-pad down", "D-pad left", "D-pad right" };
+	static const char *const namesPt[] { "A / X", "B / Círculo", "X / Quadrado", "Y / Triângulo", "Back / Select", "Guide", "Start",
+			"L3", "R3", "LB / L1", "RB / R1", "Direc. cima", "Direc. baixo", "Direc. esq.", "Direc. dir." };
 	if (code < (int)std::size(names))
-		return fr ? names[code] : namesEn[code];
-	return "Bouton " + std::to_string(code);
+		return T(names[code], namesEn[code], namesPt[code]);
+	return T("Bouton ", "Button ", "Botão ") + std::to_string(code);
 }
 }
 }
