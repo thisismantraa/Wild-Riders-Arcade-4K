@@ -1,0 +1,788 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "Wild Riders Arcade 4K",
+  "repo": "thisismantraa/Wild-Riders-Arcade-4K",
+  "inputs": [
+    {
+      "id": "game",
+      "label": "Your Wild Riders arcade ROM (wldrider.zip or .7z)",
+      "help": "The complete arcade set for SEGA NAOMI 2, in one archive. No BIOS is needed.",
+      "role": "game",
+      "formats": [
+        {
+          "type": "file",
+          "extensions": [
+            "zip",
+            "7z"
+          ]
+        }
+      ]
+    }
+  ],
+  "start": {
+    "program": [
+      "Wild Riders Arcade 4K.exe"
+    ],
+    "args": [
+      "--rom={input:game}",
+      "--data={data}",
+      "--play",
+      "--no-update-check"
+    ],
+    "opens": "game"
+  },
+  "config": [
+    {
+      "id": "main",
+      "format": "ini",
+      "file": [
+        {
+          "path": "{data}/wildriders.cfg"
+        }
+      ]
+    }
+  ],
+  "settings": [
+    {
+      "id": "resolution",
+      "label": "Game resolution",
+      "group": "Picture",
+      "help": "The size the 3D is drawn at.",
+      "choices": [
+        {
+          "label": "Same as the window or screen",
+          "set": {
+            "wildhope/resolution": "0"
+          }
+        },
+        {
+          "label": "480p (original)",
+          "set": {
+            "wildhope/resolution": "480"
+          }
+        },
+        {
+          "label": "720p",
+          "set": {
+            "wildhope/resolution": "720"
+          }
+        },
+        {
+          "label": "1080p",
+          "set": {
+            "wildhope/resolution": "1080"
+          }
+        },
+        {
+          "label": "1440p",
+          "set": {
+            "wildhope/resolution": "1440"
+          }
+        },
+        {
+          "label": "4K",
+          "set": {
+            "wildhope/resolution": "2160"
+          }
+        }
+      ],
+      "defaults": {
+        "wildhope/resolution": "0"
+      }
+    },
+    {
+      "id": "aspect",
+      "label": "Aspect ratio",
+      "group": "Picture",
+      "choices": [
+        {
+          "label": "4:3 (original)",
+          "set": {
+            "wildhope/format": "0"
+          }
+        },
+        {
+          "label": "16:9",
+          "set": {
+            "wildhope/format": "1"
+          }
+        },
+        {
+          "label": "Ultra-wide",
+          "set": {
+            "wildhope/format": "2"
+          }
+        }
+      ],
+      "defaults": {
+        "wildhope/format": "1"
+      }
+    },
+    {
+      "id": "textures",
+      "label": "Textures",
+      "group": "Picture",
+      "help": "Redraws the textures sharper. Lower it on a weak PC.",
+      "choices": [
+        {
+          "label": "Original",
+          "set": {
+            "wildhope/textures": "1"
+          }
+        },
+        {
+          "label": "HD x2",
+          "set": {
+            "wildhope/textures": "2"
+          }
+        },
+        {
+          "label": "HD x4",
+          "set": {
+            "wildhope/textures": "4"
+          }
+        },
+        {
+          "label": "HD x6",
+          "set": {
+            "wildhope/textures": "6"
+          }
+        }
+      ],
+      "defaults": {
+        "wildhope/textures": "4"
+      }
+    },
+    {
+      "id": "road",
+      "label": "Road sharpness",
+      "group": "Picture",
+      "choices": [
+        {
+          "label": "Original",
+          "set": {
+            "wildhope/aniso": "1"
+          }
+        },
+        {
+          "label": "x4",
+          "set": {
+            "wildhope/aniso": "4"
+          }
+        },
+        {
+          "label": "x16",
+          "set": {
+            "wildhope/aniso": "16"
+          }
+        }
+      ],
+      "defaults": {
+        "wildhope/aniso": "16"
+      }
+    },
+    {
+      "id": "window",
+      "label": "Window",
+      "group": "Picture",
+      "help": "Pick a size that fits your screen.",
+      "choices": [
+        {
+          "label": "Full screen",
+          "set": {
+            "wildhope/window": "0"
+          }
+        },
+        {
+          "label": "1280x720",
+          "set": {
+            "wildhope/window": "1"
+          }
+        },
+        {
+          "label": "1920x1080",
+          "set": {
+            "wildhope/window": "2"
+          }
+        },
+        {
+          "label": "2560x1440",
+          "set": {
+            "wildhope/window": "3"
+          }
+        },
+        {
+          "label": "3840x2160",
+          "set": {
+            "wildhope/window": "4"
+          }
+        }
+      ],
+      "defaults": {
+        "wildhope/window": "0"
+      }
+    },
+    {
+      "id": "vsync",
+      "label": "Vertical sync",
+      "group": "Picture",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "wildhope/vsync": "0"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "wildhope/vsync": "1"
+          }
+        }
+      ],
+      "defaults": {
+        "wildhope/vsync": "1"
+      }
+    },
+    {
+      "id": "transparency",
+      "label": "Transparency",
+      "group": "Picture",
+      "help": "Perfect needs a good graphics card.",
+      "choices": [
+        {
+          "label": "Fast",
+          "set": {
+            "wildhope/perPixel": "0"
+          }
+        },
+        {
+          "label": "Perfect",
+          "set": {
+            "wildhope/perPixel": "1"
+          }
+        }
+      ],
+      "defaults": {
+        "wildhope/perPixel": "0"
+      }
+    },
+    {
+      "id": "engine",
+      "label": "Graphics engine",
+      "group": "Picture",
+      "help": "Only change this if the picture misbehaves.",
+      "choices": [
+        {
+          "label": "DirectX 11",
+          "set": {
+            "wildhope/renderer": "0"
+          }
+        },
+        {
+          "label": "Vulkan",
+          "set": {
+            "wildhope/renderer": "1"
+          }
+        },
+        {
+          "label": "OpenGL",
+          "set": {
+            "wildhope/renderer": "2"
+          }
+        }
+      ],
+      "defaults": {
+        "wildhope/renderer": "0"
+      }
+    },
+    {
+      "id": "fps",
+      "label": "Frame counter",
+      "group": "Picture",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "wildhope/showFps": "0"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "wildhope/showFps": "1"
+          }
+        }
+      ],
+      "defaults": {
+        "wildhope/showFps": "0"
+      }
+    },
+    {
+      "id": "volume",
+      "label": "Volume",
+      "group": "Game and sound",
+      "slider": {
+        "key": "wildhope/volume",
+        "min": 0,
+        "max": 100,
+        "step": 10,
+        "format": "%g"
+      },
+      "defaults": {
+        "wildhope/volume": "100"
+      }
+    },
+    {
+      "id": "language",
+      "label": "Menu language",
+      "group": "Game and sound",
+      "help": "The pause menu. The game itself is not translated.",
+      "choices": [
+        {
+          "label": "English",
+          "set": {
+            "wildhope/language": "1"
+          }
+        },
+        {
+          "label": "Français",
+          "set": {
+            "wildhope/language": "0"
+          }
+        },
+        {
+          "label": "Português (BR)",
+          "set": {
+            "wildhope/language": "2"
+          }
+        }
+      ],
+      "defaults": {
+        "wildhope/language": "1"
+      }
+    },
+    {
+      "id": "version",
+      "label": "Game version",
+      "group": "Game and sound",
+      "choices": [
+        {
+          "label": "Export",
+          "set": {
+            "wildhope/version": "2"
+          }
+        },
+        {
+          "label": "USA",
+          "set": {
+            "wildhope/version": "1"
+          }
+        },
+        {
+          "label": "Japan",
+          "set": {
+            "wildhope/version": "0"
+          }
+        }
+      ],
+      "defaults": {
+        "wildhope/version": "2"
+      }
+    },
+    {
+      "id": "difficulty",
+      "label": "Difficulty",
+      "group": "Game and sound",
+      "choices": [
+        {
+          "label": "Very easy",
+          "set": {
+            "wildhope/difficulty": "0"
+          }
+        },
+        {
+          "label": "Easy",
+          "set": {
+            "wildhope/difficulty": "1"
+          }
+        },
+        {
+          "label": "Normal",
+          "set": {
+            "wildhope/difficulty": "2"
+          }
+        },
+        {
+          "label": "Hard",
+          "set": {
+            "wildhope/difficulty": "3"
+          }
+        },
+        {
+          "label": "Very hard",
+          "set": {
+            "wildhope/difficulty": "4"
+          }
+        }
+      ],
+      "defaults": {
+        "wildhope/difficulty": "2"
+      }
+    },
+    {
+      "id": "tutorial",
+      "label": "Skip instructions",
+      "group": "Game and sound",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "wildhope/skipTutorial": "0"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "wildhope/skipTutorial": "1"
+          }
+        }
+      ],
+      "defaults": {
+        "wildhope/skipTutorial": "0"
+      }
+    },
+    {
+      "id": "steering",
+      "label": "Keyboard steering",
+      "group": "Game and sound",
+      "choices": [
+        {
+          "label": "Soft",
+          "set": {
+            "wildhope/steering": "0"
+          }
+        },
+        {
+          "label": "Normal",
+          "set": {
+            "wildhope/steering": "1"
+          }
+        },
+        {
+          "label": "Fast",
+          "set": {
+            "wildhope/steering": "2"
+          }
+        }
+      ],
+      "defaults": {
+        "wildhope/steering": "1"
+      }
+    },
+    {
+      "id": "rewind",
+      "label": "Rewind",
+      "group": "Game and sound",
+      "help": "How much of the game is kept in memory to go back in time.",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "wildhope/rewind": "0"
+          }
+        },
+        {
+          "label": "Short (384 MB)",
+          "set": {
+            "wildhope/rewind": "1",
+            "wildhope/rewindMemory": "384"
+          }
+        },
+        {
+          "label": "Medium (768 MB)",
+          "set": {
+            "wildhope/rewind": "1",
+            "wildhope/rewindMemory": "768"
+          }
+        },
+        {
+          "label": "Long (2 GB)",
+          "set": {
+            "wildhope/rewind": "1",
+            "wildhope/rewindMemory": "2048"
+          }
+        }
+      ],
+      "defaults": {
+        "wildhope/rewind": "1",
+        "wildhope/rewindMemory": "768"
+      }
+    },
+    {
+      "id": "forward",
+      "label": "Fast forward",
+      "group": "Game and sound",
+      "choices": [
+        {
+          "label": "x2",
+          "set": {
+            "wildhope/fastSpeed": "2"
+          }
+        },
+        {
+          "label": "x3",
+          "set": {
+            "wildhope/fastSpeed": "3"
+          }
+        },
+        {
+          "label": "x4",
+          "set": {
+            "wildhope/fastSpeed": "4"
+          }
+        },
+        {
+          "label": "Max",
+          "set": {
+            "wildhope/fastSpeed": "0"
+          }
+        }
+      ],
+      "defaults": {
+        "wildhope/fastSpeed": "3"
+      }
+    },
+    {
+      "id": "processor",
+      "label": "Processor",
+      "group": "Game and sound",
+      "help": "Multi-core is the smoothest.",
+      "choices": [
+        {
+          "label": "Multi-core",
+          "set": {
+            "wildhope/multithread": "1"
+          }
+        },
+        {
+          "label": "Single",
+          "set": {
+            "wildhope/multithread": "0"
+          }
+        }
+      ],
+      "defaults": {
+        "wildhope/multithread": "1"
+      }
+    },
+    {
+      "id": "police",
+      "label": "Outrun the police",
+      "group": "Cheats",
+      "help": "The police car can't catch you.",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "wildhope/cheatPolice": "0"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "wildhope/cheatPolice": "1"
+          }
+        }
+      ],
+      "defaults": {
+        "wildhope/cheatPolice": "0"
+      }
+    },
+    {
+      "id": "points",
+      "label": "Wild points",
+      "group": "Cheats",
+      "choices": [
+        {
+          "label": "x1",
+          "set": {
+            "wildhope/cheatPoints": "1"
+          }
+        },
+        {
+          "label": "x2",
+          "set": {
+            "wildhope/cheatPoints": "2"
+          }
+        },
+        {
+          "label": "x5",
+          "set": {
+            "wildhope/cheatPoints": "5"
+          }
+        },
+        {
+          "label": "x10",
+          "set": {
+            "wildhope/cheatPoints": "10"
+          }
+        }
+      ],
+      "defaults": {
+        "wildhope/cheatPoints": "1"
+      }
+    },
+    {
+      "id": "start",
+      "label": "Start at",
+      "group": "Cheats",
+      "choices": [
+        {
+          "label": "Normal start",
+          "set": {
+            "wildhope/startSection": "0"
+          }
+        },
+        {
+          "label": "2: The cliff",
+          "set": {
+            "wildhope/startSection": "1"
+          }
+        },
+        {
+          "label": "3: The pool",
+          "set": {
+            "wildhope/startSection": "2"
+          }
+        },
+        {
+          "label": "4: The villa",
+          "set": {
+            "wildhope/startSection": "3"
+          }
+        },
+        {
+          "label": "5: The bridge",
+          "set": {
+            "wildhope/startSection": "4"
+          }
+        },
+        {
+          "label": "6: The tank truck",
+          "set": {
+            "wildhope/startSection": "5"
+          }
+        },
+        {
+          "label": "7: The crossroads",
+          "set": {
+            "wildhope/startSection": "6"
+          }
+        },
+        {
+          "label": "8: The hotel",
+          "set": {
+            "wildhope/startSection": "7"
+          }
+        },
+        {
+          "label": "9: The park",
+          "set": {
+            "wildhope/startSection": "8"
+          }
+        },
+        {
+          "label": "10: The highway",
+          "set": {
+            "wildhope/startSection": "9"
+          }
+        },
+        {
+          "label": "11: The building site",
+          "set": {
+            "wildhope/startSection": "10"
+          }
+        },
+        {
+          "label": "12: The police station",
+          "set": {
+            "wildhope/startSection": "11"
+          }
+        },
+        {
+          "label": "13: The station",
+          "set": {
+            "wildhope/startSection": "12"
+          }
+        },
+        {
+          "label": "14: The bank",
+          "set": {
+            "wildhope/startSection": "13"
+          }
+        },
+        {
+          "label": "15: The back alleys",
+          "set": {
+            "wildhope/startSection": "14"
+          }
+        },
+        {
+          "label": "16: The bayside",
+          "set": {
+            "wildhope/startSection": "15"
+          }
+        },
+        {
+          "label": "17: The harbour",
+          "set": {
+            "wildhope/startSection": "16"
+          }
+        },
+        {
+          "label": "18: The last stretch",
+          "set": {
+            "wildhope/startSection": "17"
+          }
+        },
+        {
+          "label": "Ending credits",
+          "set": {
+            "wildhope/startSection": "18"
+          }
+        }
+      ],
+      "defaults": {
+        "wildhope/startSection": "0"
+      }
+    }
+  ],
+  "saves": [
+    "{data}/wldrider.state",
+    "{data}/wldrider.zip.nvmem",
+    "{data}/wldrider.zip.eeprom",
+    "{data}/wildriders.cfg"
+  ],
+  "folders": {
+    "data": [
+      {
+        "path": "{data}"
+      }
+    ]
+  },
+  "actions": [
+    {
+      "id": "data",
+      "label": "Open Save Folder",
+      "help": "The saved game, the settings and the arcade memory.",
+      "open": "data"
+    }
+  ],
+  "system": {
+    "windows": {
+      "version": "10"
+    }
+  }
+}
