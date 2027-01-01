@@ -12,6 +12,7 @@
 #include "ui/gui.h"
 #include "nowide/fstream.hpp"
 #include "nowide/cstdio.hpp"
+#include "nowide/cstdlib.hpp"
 #include <algorithm>
 #include <chrono>
 #include <memory>
@@ -25,6 +26,33 @@
 namespace wildhope
 {
 Settings opt;
+Host host;
+
+void parseHost(int argc, const char *const argv[])
+{
+	// its variables, in UTF-8 on every system
+	if (const char *v = nowide::getenv("RECOMPLAUNCHER"); v != nullptr && !strcmp(v, "1"))
+	{
+		host.play = true;
+		host.updates = false;
+		if (const char *d = nowide::getenv("RECOMPLAUNCHER_DATA"); d != nullptr)
+			host.data = d;
+	}
+	for (int i = 1; i < argc; i++)
+	{
+		const std::string a = argv[i];
+		if (a.rfind("--rom=", 0) == 0)
+			host.rom = a.substr(6);
+		else if (a.rfind("--data=", 0) == 0)
+			host.data = a.substr(7);
+		else if (a == "--play")
+			host.play = true;
+		else if (a == "--no-update-check")
+			host.updates = false;
+	}
+	while (host.data.size() > 3 && (host.data.back() == '/' || host.data.back() == '\\'))
+		host.data.pop_back();
+}
 
 const char *const sectionNames[SECTIONS + 2][2] {
 	{ "Départ normal", "Normal start" },

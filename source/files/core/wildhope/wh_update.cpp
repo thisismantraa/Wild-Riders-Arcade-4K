@@ -313,7 +313,7 @@ static bool swap()
 	return false;
 }
 
-bool available() { return true; }
+bool available() { return host.updates; }
 Phase phase() { return st.phase; }
 std::string current() { return mine().str(); }
 std::string latest()
@@ -351,6 +351,8 @@ void tick(double now)
 	static double started = -1;
 	static int cleaning;
 	static bool updated;
+	if (!available())
+		return;
 	if (started < 0)
 	{
 		started = now;

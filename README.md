@@ -35,6 +35,10 @@ from this page, checks it, replaces the program and restarts. Your ROM, save and
 To update from 1.0 or 1.1, replace the `.exe` once by hand and keep the `data` folder and `wildriders.cfg`.
 The check can be turned off in **Game & Sound > Check for updates**; it only contacts GitHub.
 
+## RecompLauncher
+The release includes a `recomplauncher.json`: [RecompLauncher](https://recomplauncher.com) asks for your ROM, shows the settings,
+starts the game directly, backs up the save and installs the updates itself (the built-in updater is off there).
+
 ## Features
 - Updates from the launcher, without losing anything
 - 3D drawn at the real size of your screen, up to 4K: nothing is stretched

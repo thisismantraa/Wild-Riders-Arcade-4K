@@ -56,3 +56,6 @@ Le compteur d'images affiche aussi la taille réelle de l'image.
 
 VERSION 1.2
 Mise à jour depuis le lanceur, sans rien perdre.
+
+VERSION 1.2.1
+Fonctionne avec RecompLauncher (fichier recomplauncher.json).

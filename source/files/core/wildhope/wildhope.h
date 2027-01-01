@@ -3,6 +3,16 @@
 #include <string>
 namespace wildhope {
 void init();
+// Started by another launcher, such as RecompLauncher. Without these options nothing changes:
+// --rom=<file>  --data=<folder for everything that is written>  --play  --no-update-check
+struct Host
+{
+	std::string rom, data;
+	bool play = false;		// straight into the game
+	bool updates = true;	// false: the other launcher installs the new versions
+};
+extern Host host;
+void parseHost(int argc, const char *const argv[]);
 void onVblank();	// emulation thread, every frame
 bool skipTutorialNow();
 const char *tr(const char *f, const char *e);	// the text in the chosen language

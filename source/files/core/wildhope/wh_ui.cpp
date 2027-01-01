@@ -648,6 +648,20 @@ static void drawUpdate()
 void drawLauncher()
 {
 	frame();
+	// Straight into the game. The first frames only set the size of the window
+	static int starting = host.play ? 3 : 0;
+	if (starting > 0)
+	{
+		dl->AddRectFilled(ImVec2(0, 0), screen, INK);
+		if (--starting > 0)
+			return;
+		const std::string error = romReady() || host.rom.empty() ? "" : importRom(host.rom);
+		if (!error.empty())
+			say(error, true, 20);
+		else if (romReady())
+			launch();
+		return;
+	}
 	update::tick(now);
 	beginItems();
 	// colours of the machine: yellow, orange, red
@@ -746,7 +760,8 @@ void drawPause()
 			gui_setState(GuiState::Closed);
 			notify(L("Partie chargée", "Game loaded")); } },
 		{ "RECOMMENCER", "RESTART", "Relance le jeu depuis le début.", "Restarts the game from the beginning.", [](int) { gui_start_game(romPath()); } },
-		{ "LANCEUR", "LAUNCHER", "Quitte la partie et revient au lanceur.", "Leaves the game, back to the launcher.", [](int) { gui_stop_game(); } },
+		host.play ? Entry { "QUITTER", "QUIT", "À bientôt sur la route.", "See you on the road.", [](int) { dc_exit(); } }
+			: Entry { "LANCEUR", "LAUNCHER", "Quitte la partie et revient au lanceur.", "Leaves the game, back to the launcher.", [](int) { gui_stop_game(); } },
 	};
 	for (int i = 0; i < 5; i++)
 	{

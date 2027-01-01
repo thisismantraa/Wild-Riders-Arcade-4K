@@ -2138,18 +2138,42 @@ index b79559cb1..6bfa93507 100644
  
  		fc_profiler::endThread(config::ProfilerFrameWarningTime);
 diff --git a/core/windows/winmain.cpp b/core/windows/winmain.cpp
-index e80c0daa7..db3c105aa 100644
+index e80c0daa7..a402d0263 100644
 --- a/core/windows/winmain.cpp
 +++ b/core/windows/winmain.cpp
-@@ -36,6 +36,7 @@
+@@ -36,6 +36,8 @@
  #include "sdl/sdl.h"
  #include "emulator.h"
  #include "ui/mainui.h"
 +#include "wildhope/wh_update.h"
++#include "wildhope/wildhope.h"
  #include "oslib/directory.h"
  #include "oslib/i18n.h"
  #include "dynlink.h"
-@@ -381,6 +382,7 @@ int main(int argc, char* argv[])
+@@ -70,10 +72,13 @@ static void setupPath()
+ 		fn = fn.substr(0, pos) + "\\";
+ 	else
+ 		fn = ".\\";
+-	set_user_config_dir(fn);
+ 	add_system_data_dir(fn);
+ 
+ 	std::string data_path = fn + "data\\";
++	if (!wildhope::host.data.empty())
++		// everything in the folder given by the other launcher
++		fn = data_path = wildhope::host.data + "\\";
++	set_user_config_dir(fn);
+ 	set_user_data_dir(data_path);
+ 	flycast::mkdir(data_path.c_str(), 0755);
+ #else
+@@ -348,6 +353,7 @@ int main(int argc, char* argv[])
+ 	i18n::init();
+ 
+ 	reserveBottomMemory();
++	wildhope::parseHost(argc, argv);
+ 	setupPath();
+ 	findKeyboardLayout();
+ 
+@@ -381,6 +387,7 @@ int main(int argc, char* argv[])
  
  	flycast_term();
  	os_UninstallFaultHandler();
@@ -2176,7 +2200,7 @@ index 9bf4830a7..85b8cc8e9 100644
          cmrc_add_resources(flycast-resources
                  WHENCE resources
 diff --git a/shell/windows/flycast.rc b/shell/windows/flycast.rc
-index 5778f564e..4a14c2805 100644
+index 5778f564e..69fdf8d69 100644
 --- a/shell/windows/flycast.rc
 +++ b/shell/windows/flycast.rc
 @@ -1,39 +1,26 @@
@@ -2200,8 +2224,8 @@ index 5778f564e..4a14c2805 100644
  1 VERSIONINFO
 -FILEVERSION     1,0,0,0
 -PRODUCTVERSION  1,0,0,0
-+FILEVERSION     1,2,0,0
-+PRODUCTVERSION  1,2,0,0
++FILEVERSION     1,2,1,0
++PRODUCTVERSION  1,2,1,0
  BEGIN
    BLOCK "StringFileInfo"
    BEGIN
@@ -2216,12 +2240,12 @@ index 5778f564e..4a14c2805 100644
 -      VALUE "ProductName", "Flycast is a multiplatform Sega Dreamcast, Naomi and Atomiswave emulator"
 -      VALUE "ProductVersion", GIT_VERSION
 +      VALUE "FileDescription", "Wild Riders Arcade 4K"
-+      VALUE "FileVersion", "1.2.0"
++      VALUE "FileVersion", "1.2.1"
 +      VALUE "InternalName", "Wild Riders Arcade 4K"
 +      VALUE "LegalCopyright", "GPLv2. Based on Flycast (flyinghead and contributors)."
 +      VALUE "OriginalFilename", "Wild Riders Arcade 4K.exe"
 +      VALUE "ProductName", "Wild Riders Arcade 4K"
-+      VALUE "ProductVersion", "1.2.0"
++      VALUE "ProductVersion", "1.2.1"
      END
    END
    BLOCK "VarFileInfo"
